@@ -1076,6 +1076,103 @@ bool test_viewport_profiles_carry_exact_boundary_edges() {
                 "viewport-edges: 4 line + 4 fillet-arc boundary edges");
 }
 
+// A sketch bound to a plane that SEVERAL faces share is not ambiguous.
+//
+// Reported: a sketch on an imported STEP body carried a permanent blue "Sketch
+// plane re-bound to a near-identical face" badge, and redefining the sketch
+// plane could not clear it. The import had three PLANE entities at the identical
+// placement (one per coplanar patch), so the fingerprint matched three faces
+// with the same score and the 95 % ambiguity rule fired on every refresh. A
+// sketch depends on the PLANE, not on which face of that plane it was picked
+// from, so an exact match must never be reported as a re-bind.
+bool test_coplanar_faces_keep_their_sketch_healthy() {
+  DocumentManager manager;
+  manager.create_document();
+  manager.start_sketch_on_plane("ref-plane-xy");
+  DocumentState document = manager.add_sketch_rectangle(0.0, 0.0, 40.0, 20.0);
+  auto base = document.feature_history.back().sketch_parameters.value();
+  document = manager.extrude_profiles({base.profiles.front().id}, 10.0,
+                                      "new_body");
+  const std::string body_id = document.feature_history.back().id;
+
+  // Cut a band right across the plate. Splitting one planar face into two
+  // leaves both pieces on the same plane - the condition the imported body
+  // showed with its three coplanar patches.
+  const auto top = top_face(document);
+  if (!expect(top.has_value(), "coplanar: top face found before the cut")) {
+    return false;
+  }
+  // Place the band through the middle of the plate in WORLD coordinates and map
+  // it into sketch-local ones: the face frame's in-plane origin is a
+  // primitive/import artifact and must not be assumed to sit at a corner. The
+  // plate spans x 0..40, y 0..20 (the rectangle on ref-plane-xy); the band runs
+  // along y past both edges, so the cut separates the top face in two.
+  const auto& frame = top->plane_frame;
+  const auto to_local = [&frame](double wx, double wy, double wz) {
+    const double dx = wx - frame.origin_x;
+    const double dy = wy - frame.origin_y;
+    const double dz = wz - frame.origin_z;
+    return std::pair<double, double>{
+        dx * frame.x_axis_x + dy * frame.x_axis_y + dz * frame.x_axis_z,
+        dx * frame.y_axis_x + dy * frame.y_axis_y + dz * frame.y_axis_z};
+  };
+  const double band_z = frame.origin_z;
+  const auto corner_a = to_local(15.0, -5.0, band_z);
+  const auto corner_b = to_local(25.0, 25.0, band_z);
+  const double band_min_x = std::min(corner_a.first, corner_b.first);
+  const double band_max_x = std::max(corner_a.first, corner_b.first);
+  const double band_min_y = std::min(corner_a.second, corner_b.second);
+  const double band_max_y = std::max(corner_a.second, corner_b.second);
+
+  document = manager.start_sketch_on_face(top->face_id, frame_of(*top));
+  document = manager.add_sketch_rectangle(band_min_x, band_min_y, band_max_x,
+                                          band_max_y);
+  auto slot = document.feature_history.back().sketch_parameters.value();
+  // Negative depth runs INTO the material from a face sketch (the reported
+  // document's own cut is depth -20); a positive one extrudes away from it and
+  // removes nothing.
+  document = manager.extrude_profiles({slot.profiles.front().id}, -12.0, "cut",
+                                      body_id);
+
+  const auto viewport = polysmith::core::build_viewport_state(
+      std::optional<polysmith::core::DocumentState>(document));
+  std::vector<polysmith::core::ViewportSolidFace> above;
+  for (const auto& face : viewport.solid_faces) {
+    if (std::abs(face.normal_z - 1.0) < 1e-6) {
+      above.push_back(face);
+    }
+  }
+  if (!expect(above.size() == 2,
+              "coplanar: the cut split the top face into two pieces")) {
+    std::cerr << "  top faces=" << above.size() << "\n";
+    return false;
+  }
+  if (!expect(std::abs(above[0].plane_frame.origin_z -
+                       above[1].plane_frame.origin_z) < 1e-6,
+              "coplanar: the two pieces lie on one plane")) {
+    return false;
+  }
+
+  document = manager.start_sketch_on_face(above[0].face_id, frame_of(above[0]));
+  document = manager.add_sketch_line(1.0, 1.0, 4.0, 4.0);
+  const auto& sketch = document.feature_history.back();
+  if (!expect(sketch.kind == "sketch", "coplanar: sketch created")) {
+    return false;
+  }
+  if (!expect(!sketch.dependency_broken,
+              "coplanar: the sketch plane still resolves")) {
+    return false;
+  }
+  if (!expect(!sketch.dependency_ambiguous,
+              "coplanar: faces sharing one plane are not an ambiguous "
+              "binding")) {
+    std::cerr << "  warning=" << sketch.dependency_ambiguous_warning << "\n";
+    return false;
+  }
+  return expect(sketch.dependency_ambiguous_warning.empty(),
+                "coplanar: no stale re-bind warning is left behind");
+}
+
 }  // namespace
 
 #define RUN_TEST(name)                    \
@@ -1093,6 +1190,7 @@ int main() {
   RUN_TEST(test_unlink_projections_keeps_geometry_and_clears_alarm);
   RUN_TEST(test_body_projection_refused_over_targeted_projection);
   RUN_TEST(test_redefine_sketch_plane_reparents_and_clears_alarm);
+  RUN_TEST(test_coplanar_faces_keep_their_sketch_healthy);
   RUN_TEST(test_projection_into_origin_plane_sketch);
   RUN_TEST(test_redefine_origin_plane_keeps_sketch_placement);
   RUN_TEST(test_construction_plane_shields_sketch_from_body_deletion);

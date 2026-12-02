@@ -21,6 +21,16 @@ DocumentState DocumentManager::update_extrude_profiles(
     // geometry so the body compiler emits no shape, but keep the feature in
     // the timeline so the panel can show "0 selected" and a later re-select
     // rebuilds it through the normal parameter builder.
+    //
+    // Emptying is a BROKEN INPUT, not a healthy no-op: an emptied CUT quietly
+    // puts back the material it used to remove, and the timeline showed nothing
+    // at all ("deselecting the surface creates the body ... with no alarm or
+    // error", and the same after commit and re-edit). Raise the warning the
+    // dependency machinery already has, and clear it when surfaces come back.
+    extrude_it->status = "warning";
+    extrude_it->dependency_warning =
+        "No surfaces selected - this extrude builds nothing. Pick surfaces, or "
+        "cancel the operation.";
     auto& params = extrude_it->extrude_parameters.value();
     params.profile_id.clear();
     params.profile_ids.clear();

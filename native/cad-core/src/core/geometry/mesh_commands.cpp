@@ -77,18 +77,25 @@ DocumentState DocumentManager::convert_mesh_to_body(
         "convert_mesh_to_body requires a mesh body: " + source_body_id);
   }
 
-  // Validate the conversion up front so the user gets a clear error
-  // instead of a silently missing body.
+  // Validate the source up front so the user gets a clear error instead of a
+  // silently missing body.
   const TopoDS_Shape mesh_shape = build_feature_shape(*source_it);
   if (mesh_shape.IsNull()) {
     throw std::runtime_error(
         "Mesh source file is missing or unreadable: " +
         source_it->mesh_import_parameters->file_path);
   }
-  const TopoDS_Shape converted = convert_mesh_to_solid(mesh_shape);
-  if (converted.IsNull()) {
-    throw std::runtime_error(
-        "Mesh is not watertight — cannot convert to a solid body");
+  // Faceted first (the mesh's own topology), sewing only as a fallback: see
+  // convert_mesh_to_solid. A converted body is the point — it is what makes
+  // booleans, measure, sectioning, export and CAM available on an imported
+  // mesh — so this only fails when the mesh does not close at all.
+  const MeshConversionOutcome outcome = convert_mesh_to_solid(
+      source_it->id, source_it->mesh_import_parameters.value());
+  if (outcome.shape.IsNull()) {
+    throw std::runtime_error(outcome.failure.empty()
+                                 ? std::string("Mesh conversion produced no "
+                                               "solid body")
+                                 : outcome.failure);
   }
 
   push_undo_state();
@@ -99,7 +106,7 @@ DocumentState DocumentManager::convert_mesh_to_body(
   // Snapshot the converted solid at creation (same pattern as a
   // standalone body copy): the result is independent of the mesh body,
   // which the user can delete afterwards without losing the solid.
-  params.serialized_shape = serialize_shape_snapshot(converted);
+  params.serialized_shape = serialize_shape_snapshot(outcome.shape);
 
   FeatureEntry feature{
       .id = "feature-" + std::to_string(next_feature_id_++),

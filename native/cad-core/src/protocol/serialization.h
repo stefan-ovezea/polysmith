@@ -98,6 +98,13 @@ json to_payload(const polysmith::core::CamDocumentData& cam);
 polysmith::core::ExtrudeFeatureParameters extrude_parameters_from_payload(
     const json& payload);
 
+// Patch form: fields absent from the payload keep their value in `base`. Used by
+// `update_extrude_parameters`, whose caller (the extrude panel's advanced block)
+// sends only the controls it changed.
+polysmith::core::ExtrudeFeatureParameters extrude_parameters_from_payload(
+    const json& payload,
+    polysmith::core::ExtrudeFeatureParameters base);
+
 // Inverse of `to_payload(DocumentState)`. Used when loading a saved
 // `.polysmith` document back into the core. Throws std::runtime_error on
 // malformed payloads.

@@ -55,9 +55,11 @@
 #include <gp_Vec.hxx>
 
 #include "core/document/document.h"
+#include "core/geometry/extrude_helpers.h"
 #include "core/geometry/feature_shape.h"
 #include "core/geometry/mesh_import_helpers.h"
 #include "core/geometry/refresh_dependents.h"
+#include "core/geometry/shape_snapshot.h"
 
 namespace polysmith::core {
 namespace {

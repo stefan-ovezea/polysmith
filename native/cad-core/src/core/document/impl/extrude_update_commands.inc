@@ -22,13 +22,22 @@ DocumentState DocumentManager::update_extrude_depth(
   // groups) and destroyed the redo branch on every scrub.
   polysmith::core::update_extrude_depth(*feature_it, depth);
   if (feature_it->extrude_parameters.has_value()) {
-    feature_it->extrude_parameters->extent_mode = "one_side";
-    feature_it->extrude_parameters->side1.extent_type = "distance";
-    feature_it->extrude_parameters->side1.distance = std::abs(depth);
-    feature_it->extrude_parameters->side2 = std::nullopt;
-    normalize_extrude_parameters(*document_, feature_it->extrude_parameters.value());
-    apply_extrude_parameters_with_preview_validation(
-        *feature_it, feature_it->extrude_parameters.value());
+    auto& parameters = feature_it->extrude_parameters.value();
+    // A depth edit changes the DISTANCE, not the Extent. This used to force
+    // "one_side" and drop side2, so editing the value during a preview silently
+    // converted a symmetric or two-sided extrude back to one side - and the
+    // re-edited feature then showed one side ("updating the value for dimension
+    // changes the symmetric to one side in the background").
+    parameters.side1.extent_type = "distance";
+    parameters.side1.distance = std::abs(depth);
+    if (parameters.extent_mode == "symmetric") {
+      // Symmetric means one distance shared by both halves.
+      parameters.side2 = parameters.side1;
+    } else if (parameters.extent_mode == "one_side") {
+      parameters.side2 = std::nullopt;
+    }
+    normalize_extrude_parameters(*document_, parameters);
+    apply_extrude_parameters_with_preview_validation(*feature_it, parameters);
   }
   bump_geometry_revision();
   return document_.value();
@@ -62,7 +71,10 @@ DocumentState DocumentManager::update_extrude_mode(
   // create already pushed one entry).
   feature_it->extrude_parameters->mode = mode;
   feature_it->extrude_parameters->operation = mode;
-  normalize_extrude_operation_mode(feature_it->extrude_parameters.value());
+  // The user picked this operation explicitly: a targetless Join keeps its
+  // fallback (the most recent body) instead of becoming a new body.
+  normalize_extrude_operation_mode(feature_it->extrude_parameters.value(),
+                                   /*keep_untargeted_join=*/true);
   normalize_extrude_parameters(*document_, feature_it->extrude_parameters.value());
   apply_extrude_parameters_with_preview_validation(
       *feature_it, feature_it->extrude_parameters.value());
@@ -117,7 +129,10 @@ DocumentState DocumentManager::update_extrude_target_body(
 
   // Preview-session update: no push, no redo-clear (D5).
   feature_it->extrude_parameters->target_body_id = resolved;
-  normalize_extrude_operation_mode(feature_it->extrude_parameters.value());
+  // Clearing the target ("Most recent body") must not turn a chosen Join back
+  // into a new body.
+  normalize_extrude_operation_mode(feature_it->extrude_parameters.value(),
+                                   /*keep_untargeted_join=*/true);
   normalize_extrude_parameters(*document_, feature_it->extrude_parameters.value());
   apply_extrude_parameters_with_preview_validation(
       *feature_it, feature_it->extrude_parameters.value());
@@ -156,7 +171,7 @@ DocumentState DocumentManager::update_extrude_parameters(
       (next.side2.has_value() && next.side2->distance == 0.0)) {
     return document_.value();
   }
-  normalize_extrude_operation_mode(next);
+  normalize_extrude_operation_mode(next, /*keep_untargeted_join=*/true);
   normalize_extrude_parameters(*document_, next);
 
   // Preview-session update: no push, no redo-clear (D5).

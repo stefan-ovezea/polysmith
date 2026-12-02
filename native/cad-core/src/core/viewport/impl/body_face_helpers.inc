@@ -207,7 +207,8 @@ void enumerate_body_faces(const TopoDS_Shape& body_shape,
                            const std::string& body_kind,
                            const DocumentState& document,
                            const std::optional<std::string>& selected_face_id,
-                           std::vector<ViewportSolidFace>& out) {
+                           std::vector<ViewportSolidFace>& out,
+                           const std::vector<char>* keep = nullptr) {
   if (body_shape.IsNull()) {
     return;
   }
@@ -233,6 +234,14 @@ void enumerate_body_faces(const TopoDS_Shape& body_shape,
   TopExp::MapShapes(body_shape, TopAbs_FACE, face_map);
 
   for (int i = 1; i <= face_map.Extent(); ++i) {
+    // `keep` narrows the enumeration to a subset (the faces worth picking on a
+    // body that has thousands of them). The face id still uses the face's map
+    // index, so ids, selection and topological naming are unchanged.
+    if (keep != nullptr &&
+        (static_cast<std::size_t>(i - 1) >= keep->size() ||
+         (*keep)[static_cast<std::size_t>(i - 1)] == 0)) {
+      continue;
+    }
     const TopoDS_Face face = TopoDS::Face(face_map(i));
     if (face.IsNull()) {
       continue;

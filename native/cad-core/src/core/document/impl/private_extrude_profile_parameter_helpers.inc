@@ -523,13 +523,24 @@ bool refresh_extrude_profile_geometry(const DocumentState& document,
   return true;
 }
 
-void normalize_extrude_operation_mode(ExtrudeFeatureParameters& parameters) {
+// Keep `mode` and `operation` in step. `mode` is what the body compiler reads;
+// `operation` is the newer name the extrude panel's advanced parameters carry.
+//
+// `keep_untargeted_join`: a join with no explicit target means "the body this
+// touches" - the compiler falls back to the most recent body for it, and the
+// panel's target row offers exactly that ("Most recent body"). Downgrading that
+// to `new_body` silently produced a SECOND, separate body, reported as "the
+// extrusion creates separate body instead of Join". The downgrade is only right
+// for a multi-group extrude, where chaining every profile group into the most
+// recent body would merge unrelated prisms into one body.
+void normalize_extrude_operation_mode(ExtrudeFeatureParameters& parameters,
+                                      bool keep_untargeted_join = false) {
   if (parameters.operation.empty()) {
     parameters.operation =
         parameters.mode.empty() ? std::string("new_body") : parameters.mode;
   }
   if (parameters.operation == "join" && !parameters.target_body_id.has_value()) {
-    parameters.mode = "new_body";
+    parameters.mode = keep_untargeted_join ? "join" : "new_body";
     return;
   }
   parameters.mode = parameters.operation;

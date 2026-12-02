@@ -10,6 +10,7 @@
 // so every path here exercises the same reader the core uses.
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -25,10 +26,12 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <NCollection_IndexedMap.hxx>
@@ -38,6 +41,7 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopTools.hxx>
@@ -53,7 +57,9 @@
 #include "core/geometry/body_compiler.h"
 #include "core/geometry/face_geometry.h"
 #include "core/geometry/feature_shape.h"
+#include "core/geometry/mesh_import_helpers.h"
 #include "core/geometry/mesh_projection.h"
+#include "core/geometry/shape_snapshot.h"
 #include "core/viewport/facet_edge_filter.h"
 #include "core/viewport/viewport.h"
 #include "protocol/serialization.h"
@@ -1632,6 +1638,319 @@ bool test_converted_body_emits_semantic_edges_and_vertices() {
                 "semantic: the projected point renders in the viewport");
 }
 
+// ── Faceted conversion, read cache, snapshot container (2026-11-26) ───
+
+// Writes a binary STL of `count` disjoint 1 mm boxes: closed and watertight,
+// but not a part — every face stays a facet after the coplanar merge. It stands
+// in for the dense "FE case" STL that started the mesh-conversion work.
+std::string write_faceted_mesh_stl(const std::string& name, int count) {
+  BRep_Builder builder;
+  TopoDS_Compound compound;
+  builder.MakeCompound(compound);
+  for (int i = 0; i < count; ++i) {
+    const gp_Pnt corner((i % 20) * 3.0, ((i / 20) % 20) * 3.0,
+                        (i / 400) * 3.0);
+    builder.Add(compound,
+                BRepPrimAPI_MakeBox(corner, 1.0, 1.0, 1.0).Shape());
+  }
+  BRepMesh_IncrementalMesh mesher(compound, /*linearDeflection=*/0.1,
+                                  /*isRelative=*/false,
+                                  /*angularDeflection=*/0.5,
+                                  /*isInParallel=*/false);
+  (void)mesher;
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("polysmith_stl_faceted_" + name + ".stl");
+  StlAPI_Writer writer;
+  writer.ASCIIMode() = false;
+  writer.Write(compound, path.string().c_str());
+  return path.string();
+}
+
+// A faceted mesh must convert into a faceted BODY — the Fusion "faceted" mode.
+// The mesh's own topology becomes the solid (one shared edge per undirected
+// mesh edge, one planar face per triangle), so it is linear in the triangle
+// count and succeeds on any closed mesh. A body is what makes booleans,
+// measure, sections, export and CAM available on an imported mesh.
+bool test_faceted_mesh_converts_to_a_body() {
+  const std::string path = write_faceted_mesh_stl("faceted_body", 400);
+
+  DocumentManager manager;
+  manager.create_document();
+  DocumentState document = manager.import_stl(path, 1.0);
+  const std::string body_id = document.feature_history.back().id;
+
+  const auto started = std::chrono::steady_clock::now();
+  document = manager.convert_mesh_to_body(body_id);
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+
+  const auto converted_it_doc = std::find_if(
+      document.feature_history.begin(), document.feature_history.end(),
+      [](const auto& feature) { return feature.kind == "mesh_to_body"; });
+  if (!expect(converted_it_doc != document.feature_history.end(),
+              "faceted: the conversion must create a body")) {
+    return false;
+  }
+
+  const auto compiled = compile_bodies(document);
+  const auto converted_it = std::find_if(
+      compiled.bodies.begin(), compiled.bodies.end(),
+      [&](const auto& body) { return body.id != body_id; });
+  if (!expect(converted_it != compiled.bodies.end() &&
+                  shape_has_solid(converted_it->shape),
+              "faceted: the converted body must contain a solid")) {
+    return false;
+  }
+  const int faces = count_faces(converted_it->shape);
+  std::cerr << "  [faceted] " << seconds << " s, " << faces << " faces\n";
+  // 400 boxes = 4 800 triangles; the coplanar merge collapses each box's six
+  // sides, so the result sits between 6 and 4 800 faces.
+  if (!expect(faces >= 6 && faces <= 4800,
+              "faceted: the body must carry the mesh's faces")) {
+    return false;
+  }
+  // It has to be VALID, not merely present: a mesh whose edges closed must give
+  // a solid booleans can consume.
+  BRepCheck_Analyzer analyzer(converted_it->shape);
+  if (!expect(analyzer.IsValid(),
+              "faceted: the converted body must pass OCCT validity")) {
+    return false;
+  }
+  return expect(seconds < 60.0,
+                "faceted: bounded time (topology copy, no sewing)");
+}
+
+// The STL is read once per unchanged file: the compiler used to pay 1.54 s for
+// a 10 480-triangle part on EVERY edit while a mesh body existed.
+bool test_mesh_import_shape_is_cached() {
+  const std::string path = write_box_stl("cache", -5.0);
+  polysmith::core::MeshImportFeatureParameters params{};
+  params.file_path = path;
+  params.scale = 1.0;
+  const std::string feature_id = "feature-cache-probe";
+  polysmith::core::clear_mesh_import_shape_cache();
+
+  const TopoDS_Shape first =
+      polysmith::core::build_mesh_import_shape(feature_id, params);
+  const TopoDS_Shape second =
+      polysmith::core::build_mesh_import_shape(feature_id, params);
+  if (!expect(!first.IsNull() && !second.IsNull() && first.IsSame(second),
+              "cache: an unchanged STL must be served from the cache (same "
+              "TShape)")) {
+    return false;
+  }
+
+  // A re-exported file (new write time) must be re-read, so the STL stays the
+  // geometry of record: editing it on disk still updates the body.
+  std::error_code error;
+  const auto touched =
+      std::filesystem::last_write_time(path, error) + std::chrono::seconds(2);
+  if (!error) {
+    std::filesystem::last_write_time(path, touched, error);
+  }
+  if (error) {
+    std::cerr << "  [cache] cannot rewrite the write time — skipping the "
+                 "invalidation half\n";
+  } else {
+    const TopoDS_Shape third =
+        polysmith::core::build_mesh_import_shape(feature_id, params);
+    if (!expect(!third.IsNull() && !third.IsSame(first),
+                "cache: a re-written STL must be read again")) {
+      return false;
+    }
+  }
+
+  // A deleted file must return null so the dependency walker marks the body
+  // broken (test 7 covers the document-level behaviour).
+  std::filesystem::remove(path, error);
+  const TopoDS_Shape gone =
+      polysmith::core::build_mesh_import_shape(feature_id, params);
+  if (!expect(gone.IsNull(),
+              "cache: a deleted STL must not be served from the cache")) {
+    return false;
+  }
+  polysmith::core::clear_mesh_import_shape_cache();
+  return true;
+}
+
+// A converted body with more faces than the pick budget must still offer faces
+// to SKETCH on: converting exists so the mesh can be modelled on. The largest
+// faces by area are emitted (a facet is not a sketch target, a flat region is),
+// and a sketch really starts on one of them.
+bool test_large_converted_body_is_sketchable() {
+  // 800 boxes = 9 600 triangles, 4 800 faces after the coplanar merge: above the
+  // 4 000-face pick budget, so the viewport emits a subset.
+  const std::string path = write_faceted_mesh_stl("sketchable", 800);
+
+  DocumentManager manager;
+  manager.create_document();
+  DocumentState document = manager.import_stl(path, 1.0);
+  const std::string body_id = document.feature_history.back().id;
+  document = manager.convert_mesh_to_body(body_id);
+
+  const auto viewport = polysmith::core::build_viewport_state(
+      std::optional<DocumentState>(document));
+  if (!expect(!viewport.solid_faces.empty(),
+              "sketch: a large converted body must still emit pickable faces")) {
+    return false;
+  }
+  const auto& face = viewport.solid_faces.front();
+  std::cerr << "  [sketch] " << viewport.solid_faces.size()
+            << " face(s) selectable, first " << face.face_id << "\n";
+  if (!expect(face.sketchability == "planar",
+              "sketch: the selected face must be planar")) {
+    return false;
+  }
+
+  document = manager.start_sketch_on_face(
+      face.face_id,
+      polysmith::core::SketchFeatureParameters::SketchPlaneFrame{
+          face.plane_frame.origin_x, face.plane_frame.origin_y,
+          face.plane_frame.origin_z, face.plane_frame.x_axis_x,
+          face.plane_frame.x_axis_y, face.plane_frame.x_axis_z,
+          face.plane_frame.y_axis_x, face.plane_frame.y_axis_y,
+          face.plane_frame.y_axis_z, face.plane_frame.normal_x,
+          face.plane_frame.normal_y, face.plane_frame.normal_z});
+  const auto sketch_it = std::find_if(
+      document.feature_history.begin(), document.feature_history.end(),
+      [](const auto& feature) {
+        return feature.kind == "sketch" &&
+               feature.sketch_parameters.has_value();
+      });
+  if (!expect(sketch_it != document.feature_history.end() &&
+                  document.active_sketch_face_id.has_value() &&
+                  document.active_sketch_face_id.value() == face.face_id,
+              "sketch: the sketch must open on the picked face")) {
+    return false;
+  }
+  // And it accepts geometry, which is what "usable" means.
+  document = manager.add_sketch_rectangle(0.0, 0.0, 10.0, 10.0);
+  const auto& sketch = document.feature_history.back().sketch_parameters.value();
+  return expect(sketch.lines.size() == 4,
+                "sketch: a rectangle must land on the converted body's face");
+}
+
+// Snapshots are stored in the "PSBR1:" deflate+base64 container; a file written
+// before it holds raw BRepTools ASCII and must still load.
+bool test_snapshot_container_round_trip() {
+  const TopoDS_Shape box =
+      BRepPrimAPI_MakeBox(gp_Pnt(0.0, 0.0, 0.0), 10.0, 10.0, 10.0).Shape();
+  const std::string stored = polysmith::core::serialize_shape_snapshot(box);
+  if (!expect(stored.rfind("PSBR1:", 0) == 0,
+              "snapshot: the stored form must be the compressed container")) {
+    return false;
+  }
+
+  std::ostringstream raw_stream;
+  BRepTools::Write(box, raw_stream);
+  const std::string raw = raw_stream.str();
+  if (!expect(stored.size() < raw.size(),
+              "snapshot: the container must be smaller than the ASCII "
+              "B-rep")) {
+    std::cerr << "  stored " << stored.size() << " vs raw " << raw.size()
+              << "\n";
+    return false;
+  }
+
+  const auto reopen = [](const std::string& text) {
+    std::istringstream stream(text);
+    BRep_Builder builder;
+    TopoDS_Shape shape;
+    BRepTools::Read(shape, stream, builder);
+    return shape;
+  };
+  const std::string decoded = polysmith::core::shape_snapshot_text(stored);
+  const TopoDS_Shape from_container = reopen(decoded);
+  if (!expect(!from_container.IsNull() && count_faces(from_container) == 6,
+              "snapshot: the container must decode to the same 6-face box")) {
+    return false;
+  }
+
+  // Byte-exact round-trip of the container codec. Deflate output is half bytes
+  // >= 0x80, and sign-extending those (static_cast<unsigned>(char)) corrupted
+  // every snapshot while keeping its length — the failure surfaced only as
+  // bodies vanishing after load, so pin it at the byte level.
+  {
+    std::string every_byte;
+    for (int value = 0; value < 256; ++value) {
+      every_byte.push_back(static_cast<char>(value));
+    }
+    const std::string packed =
+        polysmith::core::snapshot_detail::base64_encode(every_byte);
+    if (!expect(polysmith::core::snapshot_detail::base64_decode(packed) ==
+                    every_byte,
+                "snapshot: base64 must round-trip all 256 byte values")) {
+      return false;
+    }
+    const std::string wrapped =
+        polysmith::core::snapshot_detail::encode(every_byte);
+    if (!expect(polysmith::core::snapshot_detail::decode(wrapped) ==
+                    every_byte,
+                "snapshot: the container must round-trip binary-safe text")) {
+      return false;
+    }
+  }
+
+  // Pre-container files: plain BRepTools ASCII passes through unchanged.
+  if (!expect(polysmith::core::shape_snapshot_text(raw) == raw,
+              "snapshot: a legacy ASCII snapshot must pass through")) {
+    return false;
+  }
+  const TopoDS_Shape from_legacy =
+      reopen(polysmith::core::shape_snapshot_text(raw));
+  return expect(!from_legacy.IsNull() && count_faces(from_legacy) == 6,
+                "snapshot: a legacy ASCII snapshot must still load");
+}
+
+// A boolean extrude into a MESH body must be refused, not silently turned into a
+// third body. Reported: sketching on the converted body and extruding a plug
+// left the plug as its own body sitting on top of both the mesh and the
+// converted body ("I just plugged one hole but now it is plugged on both") -
+// the join had targeted the mesh body, which is a shell of triangles.
+bool test_boolean_extrude_into_mesh_is_refused() {
+  const std::string path = write_box_stl("extrude_target", -5.0);
+
+  DocumentManager manager;
+  manager.create_document();
+  DocumentState document = manager.import_stl(path, 1.0);
+  const std::string mesh_id = document.feature_history.back().id;
+  document = manager.convert_mesh_to_body(mesh_id);
+
+  document = manager.start_sketch_on_plane("ref-plane-xy");
+  document = manager.add_sketch_rectangle(0.0, 0.0, 10.0, 10.0);
+  const auto& profiles =
+      document.feature_history.back().sketch_parameters->profiles;
+  if (!expect(profiles.size() == 1,
+              "extrude target: the fixture needs one profile")) {
+    return false;
+  }
+
+  bool refused = false;
+  std::string message;
+  try {
+    manager.extrude_profile(profiles.front().id, /*depth=*/5.0,
+                            /*mode=*/"join", mesh_id, /*parameters=*/std::nullopt);
+  } catch (const std::exception& error) {
+    refused = true;
+    message = error.what();
+  }
+  std::cerr << "  [extrude target] " << message << "\n";
+  if (!expect(refused,
+              "extrude target: a join into a mesh body must be refused")) {
+    return false;
+  }
+  // And nothing was created, so no third body appears on top of the two.
+  const DocumentState after = manager.get_document().value();
+  const bool has_extrude = std::any_of(
+      after.feature_history.begin(), after.feature_history.end(),
+      [](const auto& feature) { return feature.kind == "extrude"; });
+  return expect(!has_extrude &&
+                    message.find("surface") != std::string::npos &&
+                    message.find("Convert Mesh") != std::string::npos,
+                "extrude target: the message must say why and what to do");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1659,6 +1978,16 @@ int main(int argc, char** argv) {
     if (only == "internals_l") return probe_section_internals("l") ? 0 : 1;
     if (only == "sil_box") return probe_silhouette_dump("box") ? 0 : 1;
     if (only == "sil_l") return probe_silhouette_dump("l") ? 0 : 1;
+    if (only == "snapshot") {
+      return test_snapshot_container_round_trip() ? 0 : 1;
+    }
+    if (only == "cache") return test_mesh_import_shape_is_cached() ? 0 : 1;
+    if (only == "faceted") {
+      return test_faceted_mesh_converts_to_a_body() ? 0 : 1;
+    }
+    if (only == "sketchable") {
+      return test_large_converted_body_is_sketchable() ? 0 : 1;
+    }
     std::cerr << "unknown test: " << only << "\n";
     return 2;
   }
@@ -1707,6 +2036,16 @@ int main(int argc, char** argv) {
   if (!test_converted_body_emits_semantic_edges_and_vertices()) return 1;
   std::cerr << "[stl_import_test] test 22: facet-edge filter drops seams\n";
   if (!test_facet_edge_filter_drops_coplanar_seams()) return 1;
+  std::cerr << "[stl_import_test] test 23: faceted mesh converts to a body\n";
+  if (!test_faceted_mesh_converts_to_a_body()) return 1;
+  std::cerr << "[stl_import_test] test 24: mesh import read is cached\n";
+  if (!test_mesh_import_shape_is_cached()) return 1;
+  std::cerr << "[stl_import_test] test 25: snapshot container round-trip\n";
+  if (!test_snapshot_container_round_trip()) return 1;
+  std::cerr << "[stl_import_test] test 26: large converted body is sketchable\n";
+  if (!test_large_converted_body_is_sketchable()) return 1;
+  std::cerr << "[stl_import_test] test 27: boolean into a mesh is refused\n";
+  if (!test_boolean_extrude_into_mesh_is_refused()) return 1;
 
   std::cout << "stl_import_test passed\n";
   return 0;

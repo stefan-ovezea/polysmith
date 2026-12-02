@@ -68,11 +68,26 @@ export function resetViewportMeshCache(): void {
  * Merge a reply into what the client holds and return a complete viewport state.
  *
  * A payload without `mesh_revisions` is a full snapshot (an older core, or a
- * caller that sent no fingerprints): it replaces the cache.
+ * caller that sent no fingerprints): it replaces the cache. A `scene_unchanged`
+ * reply is always a delta, whatever the request bookkeeping says - it carries
+ * empty arrays where the scene would be. Returns null when a delta cannot be
+ * applied because no base is held; the caller must then keep its current
+ * viewport and the next fetch will be a full one.
  */
-export function mergeViewportMeshes(viewport: ViewportState): ViewportState {
+export function mergeViewportMeshes(viewport: ViewportState): ViewportState | null {
   const incomingRevisions = viewport.mesh_revisions;
-  if (!incomingRevisions || !requestIsDelta) {
+  // A "scene unchanged" reply deliberately omits the face table and the overlay:
+  // it carries EMPTY arrays plus `scene_unchanged: true`. Arming a sketch tool
+  // does not bump the revision, so that is exactly the reply the core sends at
+  // that moment - and adopting it as a full snapshot empties the scene
+  // ("when I arm a tool all geometries are invisible"). It is only ever a delta.
+  const replyOmittedScene = viewport.scene_unchanged === true;
+  if (replyOmittedScene && !lastViewport) {
+    // Nothing to merge against. Do not adopt the empty scene; leaving the base
+    // empty makes the NEXT request a full snapshot instead.
+    return null;
+  }
+  if (!incomingRevisions || (!requestIsDelta && !replyOmittedScene)) {
     // Full snapshot: replace, never merge.
     cache = new Map(viewport.meshes.map((mesh) => [mesh.primitive_id, mesh]));
     revisions = incomingRevisions ? new Map(Object.entries(incomingRevisions)) : new Map();

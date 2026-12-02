@@ -34,6 +34,24 @@
       // normal and needs no line at all. A feature that should have produced a
       // standalone body and did not is a body the user silently loses, which is a
       // warning with the mode and status attached.
+      //
+      // EXCEPTION: an extrude with no surfaces selected builds nothing whatever
+      // its mode. An emptied CUT quietly restores the material it used to remove,
+      // which reads as "the body came back" with no explanation - say it, even on
+      // a plain reload of a document saved in that state.
+      const bool surface_less_extrude =
+          kind == "extrude" && feature.extrude_parameters.has_value() &&
+          feature.extrude_parameters->profile_ids.empty() &&
+          feature.extrude_parameters->profile_kind != "open_chain";
+      if (surface_less_extrude) {
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id +
+                " (extrude, " + feature.extrude_parameters->mode +
+                "): no surfaces selected - nothing was built. Pick surfaces or "
+                "delete the feature.");
+        continue;
+      }
       const bool boolean_extrude =
           kind == "extrude" && feature.extrude_parameters.has_value() &&
           feature.extrude_parameters->mode != "new_body";
@@ -70,6 +88,36 @@
       const TopoDS_Shape target_shape = body_shapes[target_id];
 
       TopoDS_Shape combined = target_shape;
+
+      // A boolean whose tool never meets its target used to "succeed": OCCT
+      // returns a compound holding both solids, so a prism that missed the body
+      // appeared as a floating lump welded into it - reported as "a new body
+      // extruded in a wrong position". Nothing is merged in that case, so skip
+      // the operation and say why. (The reported lump came from an extrude that
+      // had captured the PREVIOUS sketch's plane, so it was built 2 mm off.)
+      //
+      // A Cut must REMOVE material, so it needs a real volume overlap. A tool
+      // that merely touches the body - a cylinder cutting exactly an existing
+      // hole of the same radius, which is the "cutting the hole deforms the
+      // surface" report - removes nothing and is the degenerate case the kernel
+      // handles worst. A Join may legitimately be face-to-face, so touching is
+      // enough there.
+      const bool overlaps_with_volume =
+          shapes_intersect_with_volume(target_shape, shape);
+      const bool touches_only =
+          shapes_touch_without_volume(target_shape, shape);
+      const bool acts_on_target =
+          mode == "cut" ? overlaps_with_volume
+                        : (overlaps_with_volume || touches_only);
+      if (!acts_on_target) {
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id + " (" + feature.kind + "): " + mode +
+                " does not reach body '" + target_id +
+                "' - nothing was merged. Move the profile onto the body, or use "
+                "New Body.");
+        continue;
+      }
 
       // When shape is a compound (multi-profile extrusion wraps
       // primary + additional profile prisms together), explode and

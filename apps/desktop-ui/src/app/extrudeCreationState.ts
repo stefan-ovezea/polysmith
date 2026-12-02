@@ -1,22 +1,93 @@
-import type { ExtrudeAdvancedParameters, ExtrudeMode } from "../types";
-import type { DocumentState } from "../types/ipc";
-import {
-  canCombineExtrudeWithExistingBody,
-  DEFAULT_EXTRUDE_DEPTH,
-  type ActiveExtrudeAction,
-} from "./appState";
+import type {
+  ExtrudeAdvancedParameters,
+  ExtrudeExtentMode,
+  ExtrudeMode,
+} from "../types";
+import type { DocumentState, ViewportState } from "../types/ipc";
+import { DEFAULT_EXTRUDE_DEPTH, type ActiveExtrudeAction } from "./appState";
 import type { DefaultExtrudeSettings } from "./extrudeDefaults";
 
 type FeatureHistoryEntry = DocumentState["feature_history"][number];
 
+// Bodies a boolean extrude (join / cut / intersect) may target.
+//
+// A `mesh_import` body is a shell of triangles, not a solid: OCCT cannot fuse
+// or cut into it, and when one was targeted the result was a THIRD body sitting
+// on top of both, unjoined — reported as "I just plugged one hole but now it is
+// plugged on both". The core now refuses such a target outright
+// (extrude_profiles); the panel must not offer it either, or the user picks the
+// one entry that cannot work.
+export function booleanTargetBodies(
+  document: DocumentState | null,
+  viewport: ViewportState | null,
+  excludeIds: readonly string[] = [],
+): ViewportState["bodies"] {
+  const meshes = new Set<string>();
+  for (const feature of document?.feature_history ?? []) {
+    if (feature.kind === "mesh_import") {
+      meshes.add(feature.feature_id);
+    }
+  }
+  return (viewport?.bodies ?? []).filter(
+    (body) => !meshes.has(body.id) && !excludeIds.includes(body.id),
+  );
+}
+
+// Which operations the Extrude panel may offer, given how many boolean targets
+// actually exist.
+//
+// This used to be a feature-kind allow-list ("the history contains a box, a
+// cylinder or an extrude"). Any body from STEP import, Convert Mesh, revolve,
+// loft, sweep or a copy therefore left Join/Cut/Intersect unselectable, while a
+// picked face still auto-selected Join: on a document whose only body was an
+// imported STEP solid the panel reported "I can only select New Body" and the
+// dropdown silently ignored every other choice. Availability now follows the
+// same body list the target dropdown shows, so the two cannot disagree.
+export function extrudeOperationAvailability(
+  booleanTargetCount: number,
+  profileCount: number,
+): Record<ExtrudeMode, boolean> {
+  const hasTarget = booleanTargetCount > 0;
+  return {
+    new_body: true,
+    // Several touching profiles can be merged into one body with no target at
+    // all, so Join stays available for them.
+    join: hasTarget || profileCount > 1,
+    cut: hasTarget,
+    intersect: hasTarget,
+  };
+}
+
+// The distance shown in the panel's field when an existing extrude is re-edited.
+//
+// The panel's distance IS the user's signed input (typing -3 flips the
+// direction), but the core stores a MAGNITUDE in `side.distance` and keeps the
+// direction in `depth` ("Negative distances are allowed —
+// resolved_side_distance() treats them as a signal to fall back to
+// std::abs(depth)"). So a cut entered as -3 came back as `depth = -3,
+// side1.distance = 3` and the field showed 3: the feature was right, the panel
+// dropped the sign. One-sided extents are the only case where the two describe
+// the same distance, so that is the only case rewritten here.
+export function initialSideDistance(
+  distance: number,
+  depth: number,
+  extentMode: ExtrudeExtentMode,
+): number {
+  if (extentMode !== "one_side" || depth === 0) {
+    return distance;
+  }
+  if (Math.abs(Math.abs(distance) - Math.abs(depth)) > 1e-6) {
+    return distance;
+  }
+  return depth < 0 ? -Math.abs(distance) : Math.abs(distance);
+}
+
 export function pendingExtrudeActionFromSelection({
-  document,
   selectedSketchProfileIds,
   selectedExtrudableFaceId,
   selectedSketchEntityIds,
   defaultSettings,
 }: {
-  document: DocumentState | null;
   selectedSketchProfileIds: readonly string[];
   selectedExtrudableFaceId: string | null;
   selectedSketchEntityIds: readonly string[];
@@ -46,7 +117,6 @@ export function pendingExtrudeActionFromSelection({
       selectedSketchEntityIds,
     }),
     originalSnapshot: null,
-    canCombineWithExistingBody: canCombineExtrudeWithExistingBody(document),
   };
 }
 
@@ -74,7 +144,6 @@ export function createdProfileExtrudeAction({
   depth,
   mode,
   targetBodyId,
-  canCombineWithExistingBody,
 }: {
   createdFeature: FeatureHistoryEntry | null | undefined;
   createdFeatures: readonly FeatureHistoryEntry[];
@@ -83,7 +152,6 @@ export function createdProfileExtrudeAction({
   depth: number;
   mode: ExtrudeMode | null;
   targetBodyId: string | null;
-  canCombineWithExistingBody: boolean;
 }): ActiveExtrudeAction {
   const createdParams = createdFeature?.extrude_parameters;
   return {
@@ -101,7 +169,6 @@ export function createdProfileExtrudeAction({
     ),
     profileCount: profileIds.length,
     originalSnapshot: null,
-    canCombineWithExistingBody,
   };
 }
 

@@ -117,14 +117,37 @@ bool handle_extrude_command(
   }
 
   if (command.type == "update_extrude_parameters") {
-    const auto parameters =
+    const std::string feature_id = read_string(command.payload, "feature_id");
+    // The extrude panel's "advanced" block (Extent, start offset, taper, thin
+    // wall, intersect result) sends ONLY the fields it changed. Parsing that as a
+    // complete parameter set rejected the whole command with "Missing field:
+    // sketch_feature_id", so every one of those controls rebuilt nothing -
+    // reported as "the Extent dropdown does nothing except one side". Parse it as
+    // a patch on the feature's current parameters instead.
+    polysmith::core::ExtrudeFeatureParameters base{};
+    bool have_base = false;
+    if (const auto current = manager.get_document(); current.has_value()) {
+      const auto target = std::find_if(
+          current->feature_history.begin(), current->feature_history.end(),
+          [&](const polysmith::core::FeatureEntry& feature) {
+            return feature.id == feature_id;
+          });
+      if (target != current->feature_history.end() &&
+          target->extrude_parameters.has_value()) {
+        base = target->extrude_parameters.value();
+        have_base = true;
+      }
+    }
+    const polysmith::protocol::json parameters_payload =
         command.payload.contains("parameters") &&
                 command.payload.at("parameters").is_object()
-            ? polysmith::protocol::extrude_parameters_from_payload(
-                  command.payload.at("parameters"))
-            : polysmith::protocol::extrude_parameters_from_payload(
-                  command.payload);
-    const std::string feature_id = read_string(command.payload, "feature_id");
+            ? command.payload.at("parameters")
+            : command.payload;
+    const auto parameters =
+        have_base ? polysmith::protocol::extrude_parameters_from_payload(
+                        parameters_payload, base)
+                  : polysmith::protocol::extrude_parameters_from_payload(
+                        parameters_payload);
     const auto document = manager.update_extrude_parameters(
         feature_id, parameters);
     if (emit_feature_changed(command.id, feature_id, document)) {

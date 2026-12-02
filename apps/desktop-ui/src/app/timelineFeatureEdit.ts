@@ -126,9 +126,6 @@ function editExtrudeFeature(
     return;
   }
 
-  const otherBodies = (viewport?.bodies ?? []).filter(
-    (body) => body.id !== featureId,
-  );
   beginTimelineEditSession(featureId, feature.kind);
   // Confirming an extrude hides its source sketch, so a re-edit used to start
   // with nothing selected — the panel showed "0 faces selected" and its confirm
@@ -146,7 +143,6 @@ function editExtrudeFeature(
     initialParameters: params,
     initialTargetBodyId: params.target_body_id ?? null,
     profileCount: params.profile_ids?.length || 1,
-    canCombineWithExistingBody: otherBodies.length > 0,
     originalSnapshot: {
       depth: params.depth,
       mode: params.mode,

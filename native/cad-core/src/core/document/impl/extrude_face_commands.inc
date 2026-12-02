@@ -59,7 +59,10 @@ DocumentState DocumentManager::extrude_face(
     if (extrude_parameters.operation == "new_body" && mode != "new_body") {
       extrude_parameters.operation = mode;
     }
-    normalize_extrude_operation_mode(extrude_parameters);
+    // One face is one solid, so a targetless Join is a real join into the most
+    // recent body - never the multi-group split.
+    normalize_extrude_operation_mode(extrude_parameters,
+                                     /*keep_untargeted_join=*/true);
   }
   normalize_extrude_parameters(*document_, extrude_parameters);
 

@@ -3,6 +3,13 @@ extrude_parameters_from_payload(const json& payload) {
   return parse_extrude_parameters_from_payload(payload);
 }
 
+// Patch form: only the fields present in the payload change.
+polysmith::core::ExtrudeFeatureParameters
+extrude_parameters_from_payload(const json& payload,
+                                polysmith::core::ExtrudeFeatureParameters base) {
+  return parse_extrude_parameters_from_payload(payload, std::move(base));
+}
+
 json plane_frame_to_payload(const polysmith::core::PlaneFrame& frame) {
   return {
       {"origin",

@@ -2,6 +2,704 @@
 
 This document tracks concrete implementation milestones as they land in the codebase.
 
+## 2026-12-02
+
+### OPEN DEFECT (not fixed): a CUT whose cylinder matches an existing bore removes nothing on an imported body
+
+**Status: open.** Nothing below is a fix.
+
+Reported: re-editing a cut on `projects/test.polysmith` (a STEP import plus a
+joined plate) and switching it to **two sides** produces no hole. One side points
+into the bore that is already open, the other into the imported body. The
+expectation is Fusion's: a cut takes whatever is in its way, and cutting air is
+not an error.
+
+Measured facts, all reproducible from the saved document:
+
+- The cutter is correct. Its preview is a Ø19.36 mm cylinder spanning
+  `y = −37.51 … +2.49`, on the same axis as the bore (`x = 1.45`, `z = −3.55`,
+  frame origin `y = −17.505`, normal `+Y`), and its radius equals the bore's
+  radius exactly (9.679324884978216 mm, both taken from the same sketch circle).
+- There IS material for the second side to remove. Ray-parity on the body mesh
+  (cast `+X` from the axis at `z = −3.55`; an odd crossing count means inside)
+  finds a solid web at **`y = −19.5 … −18.0`**, i.e. across the bore, inside the
+  cutter.
+- The boolean reports success and changes nothing: `BRepAlgoAPI_Cut` with
+  `IsDone() = 1`, target volume 35 571.46 mm³, result 35 571.46 mm³ — identical.
+  Deleting the cut feature leaves the document volume at the same number, so the
+  feature contributes no geometry at all.
+- The same operations on a plain body behave correctly: a 40×20×10 box cut with a
+  Ø10 circle goes 8000 → 7373.3 mm³ (blind, 8 deep) and → 7216.6 mm³ (7 faces,
+  through) when the extent is two-sided 20/20. So the extent math, the shape
+  builder and the branch selection are not the problem.
+
+What was tried in the core, none of which removed the web:
+
+| attempt | result |
+|---|---|
+| `SetFuzzyValue` 1e-4, 1e-3, 1e-2 on the cut | unchanged volume |
+| tool grown about its centre by 0.01 %, 0.1 %, 1 % | unchanged volume |
+| compound (per-solid) path routed through the same robust cut | unchanged volume |
+| cutting each solid of the imported body separately | unchanged volume |
+
+Because the same cut works on a plain body, the suspicion is the imported target:
+a STEP compound whose solids overlap or carry tolerances the BOP will not resolve
+against a shell that shares faces with the cutter. Nothing is proven, and the
+experiments were reverted rather than left to rot in the tree.
+
+Next step, in order:
+
+1. Build a minimal C++ repro in `native/cad-core/tests/`: a wall whose bore shares
+   the cutter's diameter, plus a web across it, then cut with the same cylinder.
+   It must fail before the fix and pass after.
+2. In that test, try `ShapeFix_Shape` on the imported target before the boolean;
+   `BOPAlgo` with glue; and subtracting `Common(target, tool)` instead of the tool.
+3. Only then change the compiler, and only with the test green.
+
+Reproducing the measurement without the UI: load the document in the core, request
+`get_viewport_state`, decode `meshes[0].positions` and `indices16`, and run the
+ray-parity sweep along the axis; compare `solid_faces.count` and the signed volume
+of the mesh with and without the cut feature.
+
+### Extrude preview: deselecting every profile no longer re-creates a body
+
+Reported: "during preview I deselected the extruded surface showing 0 surfaces
+selected and the corresponding body shows up. The preview is still sending empty
+request."
+
+The core half is correct and was measured: emptying the profile list removes the
+body (`bodies=0 meshes=0`), a second empty update is idempotent, and the delta
+reply carries `removed_meshes: ["feature-3"]` plus an empty `mesh_revisions`, so
+the client is explicitly told to drop the mesh.
+
+The UI half had a repeat path. With no profile selected but a **face** still
+selected, `syncExtrudeProfileSelection`'s pending branch called
+`createExtrudeFromSelectedFace` on every pass - re-creating an extrude from that
+face while the panel read "0 surfaces selected", which put a body back on screen
+and issued a command per pass. It now runs once per emptied selection, using the
+same marker the active branch already used, and re-arms when a profile is
+selected again.
+
+**The empty request itself was the real defect** (second report: "I can still
+deselect the surface and no error and the body shows up"). An edit session used to
+push an empty profile list to the core, which emptied the feature and rebuilt the
+body WITHOUT the operation - so an emptied CUT gave back the material it had
+removed, with nothing to explain it. An edit session no longer sends that update
+at all: the feature keeps its committed surfaces until one is picked again, the
+body does not change on deselect, the panel says "No surfaces selected. Pick at
+least one surface, or cancel.", Confirm is disabled while the selection is empty,
+and Cancel restores the selection.
+
+Tests: `app/extrudeProfileSync.test.ts` - one face-extrude per emptied selection,
+re-armed by a new profile selection, nothing at all when no face is available, and
+an edit session that keeps the feature intact instead of pushing an empty list.
+`pnpm test:ui` 26 files / 152 tests, `tsc --noEmit` and `pnpm lint` clean.
+
+**The alarm**, following the same report ("no alarm or error ... and the same
+after commit and re-edit"):
+
+- `update_extrude_profiles` marks an emptied extrude `status = "warning"` with
+  "No surfaces selected - this extrude builds nothing. Pick surfaces, or cancel
+  the operation." The re-bind path already clears it when surfaces come back.
+- The reload path (`refresh_linked_extrude_features`) used to describe an emptied
+  extrude as "Extrude source profile no longer exists. Edit the source sketch ...",
+  which sent the user hunting for a sketch problem that was not there. It now
+  reports "No surfaces are selected for this extrude, so it builds nothing. Pick
+  surfaces, or delete the feature." with `parameters_summary` "No surfaces
+  selected".
+- The body compiler logs the same thing once per build for any extrude with an
+  empty profile list, **including boolean ones** - an emptied CUT silently
+  restores the material it used to remove, which is what "the body comes back"
+  was.
+
+Verified on the reported document: reloading `projects/test.polysmith` now yields
+`feature-28 status=warning broken=true "No surfaces are selected for this
+extrude, so it builds nothing."`; the panel shows the message and the body keeps
+its last valid shape. `pnpm test:core` **94/94**.
+
+**The panel message.** While *editing*, an emptied selection showed the
+sketch-side hint "No closed profile yet. If the sketch looks closed, open it and
+check Loose ends …" - in an edit session nothing is wrong with the sketch, the
+user simply deselected every surface, so it sent them hunting for loose ends. The
+panel now picks the message by phase: an edit session says "No surfaces selected.
+Pick at least one surface, or cancel." and the sketch hint stays for a new extrude
+whose sketch really is open. Confirm is now disabled for an empty selection in
+**both** phases - an emptied edit can only be committed as a no-op, so it must be
+cancelled, which restores the surfaces.
+
+### Extrude: editing the depth no longer throws the Extent away
+
+Reported: "during preview with the extent symmetric, updating the value for
+dimension changes the symmetric to one side in the background ... if I commit and
+re edit it says one side."
+
+Cause: `update_extrude_depth` set `extent_mode = "one_side"`, `side1.distance =
+|depth|` and `side2 = nullopt` on every call. The panel's distance field drives
+that command, so touching the value collapsed a symmetric or two-sided extrude
+back to one side, and the re-edited feature read the collapsed parameters back.
+
+Fix: a depth edit now changes the distance only. `side1.distance` follows the
+value, symmetric mirrors it into `side2`, `one_side` clears any stale second
+side, and `two_sides` keeps its own `side2` distance. `normalize_extrude_parameters`
+then derives `depth`.
+
+Verified through the core (same commands the panel sends):
+
+| action | extent after | geometry |
+|---|---|---|
+| symmetric, 20 | symmetric | z −10..+10 |
+| then depth 30 | **symmetric** | z −15..+15 |
+| two sides 20 / 5 | two_sides | z −5..+20 |
+| then depth 12 | **two_sides** | z −5..+12 |
+
+Audited the rest of the panel for the same class of reset: Extent, start offset,
+taper, thin wall and intersect result all travel in one `update_extrude_parameters`
+patch (fixed above), the mode dropdown goes through `update_extrude_mode`, and the
+target dropdown through `update_extrude_target_body` - neither touches
+`extent_mode`. The depth input was the only control that did.
+
+Tests: `test_extent_modes_build_both_sides` now also asserts the extent survives
+`update_extrude_depth`. `pnpm test:core` **94/94**.
+
+### Extrude advanced block: Extent / Taper / Thin were dropped before they arrived
+
+Reported: "I have in the extrude panel 'Extent' drop down. I have the feeling that
+only 'one side' is implemented because the others do not do anything."
+
+They were right, and the geometry was never the problem: `build_extrude_shape`
+already builds a second side for `symmetric` (half the distance either way) and
+`two_sides` (its own distance per side). The command was rejected on arrival.
+
+Cause: the panel's advanced block sends **only the fields it changed** - for a
+new extrude it sends `{extent_mode, side1, side2, thin, operation}` and no
+identity. `update_extrude_parameters` parsed that with the create-form parser,
+which demands `sketch_feature_id`, `profile_id`, `plane_id`, `profile_kind`,
+`start_x/start_y/width/height/radius/depth`, and answered
+`INVALID_COMMAND: Missing field: sketch_feature_id`. Every Extent, start offset,
+taper, thin-wall and intersect-result change died there: the panel showed the new
+value while the body kept the old extent.
+
+Changes:
+
+1. `parse_extrude_parameters_from_payload` has a patch form: it starts from the
+   feature's current parameters and overwrites only what the payload carries. The
+   create form still requires the identity fields, so a malformed create payload
+   still fails loudly.
+2. `update_extrude_parameters` resolves the feature first and parses the payload
+   as a patch on its parameters (falling back to the strict form when the feature
+   is not found, where the update fails anyway).
+
+Verified through the core with the same commands the panel sends (advanced fields
+only), on a 40x20 plate:
+
+| extent | before | after |
+|---|---|---|
+| one side, 10 | z 0..10 | z 0..10 |
+| symmetric, 20 | z 0..10 (unchanged) | **z −10..+10** |
+| two sides, 20 / 5 | z 0..10 (unchanged) | **z −5..+20** |
+
+Tests: `test_extent_modes_build_both_sides` in `extrude_refresh_test.cpp` pins
+both extra extents by bounding box. `pnpm test:core` **94/94**.
+
+### Extrude Join: an untargeted Join joins the body instead of landing beside it
+
+Reported: "the extrusion has problem and it creates separate body instead of
+Join". `projects/test2.polysmith` stores the smoking gun: `feature-9` has
+`mode = "new_body"` while `operation = "join"`, with no target body.
+
+Cause: two functions normalised the same pair of fields, and only one of them
+could tell the two meanings of "Join" apart. `normalize_extrude_operation_mode`
+(document layer) downgrades a targetless join to `new_body` so several touching
+profiles merge into ONE body; `normalize_extrude_parameters` (geometry layer)
+carried a second copy of that rule and ran after it, so even a deliberate Join
+was downgraded again. Over an existing body that turns the prism into a new body
+beside the one it should have joined.
+
+Changes:
+
+1. The create path now resolves what an untargeted Join means: the body the
+   solid touches, else the body it intersects, is stored as the target. Only a
+   solid that meets nothing falls back to the profile-merge form
+   (`mode` new_body, `operation` join) - which the multi-profile suites pin.
+2. `normalize_extrude_parameters` no longer derives `mode` from `operation`. The
+   rule lives only in `normalize_extrude_operation_mode`, where the profile-merge
+   split is known: two copies disagreeing is what made the first fix look inert.
+3. Explicit updates - `update_extrude_mode`, `update_extrude_parameters`,
+   `update_extrude_target_body` and the face extrude - pass
+   `keep_untargeted_join`, so picking Join, or clearing the target back to "Most
+   recent body", no longer turns it into a new body.
+
+Tests: `test_join_without_a_target_joins_the_existing_body` in
+`extrude_refresh_test.cpp` - two overlapping plates, Join with no target, one
+body and the feature keeping both `mode` and `operation` at join.
+`pnpm test:core` **94/94**, including `multi_profile_extrude_test`, which pins
+the profile-merge form and the automatic join/cut paths.
+
+A document already saved with `mode = "new_body", operation = "join"` cannot be
+told apart from a legitimate profile merge, so it is not repaired on load: pick
+Join once more on that feature and it sticks.
+
+### Viewport: a "scene unchanged" reply can no longer empty the screen
+
+Reported: "trying a new sketch I draw a rectangle and it is not visible ... I
+close the sketch and I can see both rectangles ... when I arm a tool all
+geometries are invisible again."
+
+Cause: `get_viewport_state` answers a client that already holds the current
+revision with `scene_unchanged: true` and **empty arrays** — the face table and
+the overlay are omitted on purpose. Arming a sketch tool does not bump the
+viewport revision (the core's `set_sketch_tool` does not call
+`bump_geometry_revision`), so arming a tool is exactly when such a reply arrives.
+`mergeViewportMeshes` decided "delta or full snapshot?" from a module-level flag
+set when the *request* was sent, so a reply could be classified against a
+different request — and a scene-unchanged reply taken as a full snapshot replaces
+the whole scene with nothing. It also carried the same revision, so every later
+request was answered the same way: the sketch stayed invisible.
+
+Changes:
+
+1. A `scene_unchanged` reply is now **always** treated as a delta, whatever the
+   request bookkeeping says.
+2. With no base to merge into it is ignored entirely (`mergeViewportMeshes`
+   returns null, the store keeps its current viewport) instead of adopting an
+   empty scene, and because no base is recorded the next fetch is a full
+   snapshot — so the state heals itself rather than sticking.
+3. `cadCoreStore` respects the null and leaves the viewport alone.
+
+Tests: two cases in `lib/viewportMeshCache.test.ts` — a scene-unchanged reply
+arriving with a stale request flag must keep the sketch lines / faces / meshes,
+and one arriving with no base must be ignored and followed by a successful full
+fetch. Both failed before the fix (`expected [] to have a length of 1`).
+`pnpm test:ui` 25 files / 148 tests, `tsc --noEmit` and `pnpm lint` clean.
+
+The same mis-merge can explain the "twisted wall" seen in the viewport: the
+branch reuses `lastViewport`'s face table while taking meshes from the reply, so
+a stale intermediate state can be drawn over a correct body. The saved document
+was measured clean (two coaxial 9.6793 mm cylinders, no B-spline surfaces, and a
+display mesh with no vertex inside the bore), which is consistent with a display
+state rather than geometry.
+
+### Extrude panel: the distance field keeps its sign
+
+Reported: "the extrude panel does not keep the sign. I put -3 to cut and the
+operation went OK but re editing the operation from time line it comes up
+without the sign."
+
+Cause: the field is bound to `side1.distance`, but the core stores a MAGNITUDE
+there and the direction in `depth` - `resolved_side_distance` explicitly falls
+back to `std::abs(depth)` for a non-positive side distance. A cut entered as -3
+was therefore saved as `depth = -3, side1.distance = 3`, and reopening the
+feature showed 3. The feature itself was always correct; only the panel dropped
+the sign, which reads as if the direction had been lost.
+
+Fix: `initialSideDistance(distance, depth, extentMode)` in
+`app/extrudeCreationState.ts` maps the stored pair back to the signed input, and
+`advancedFromInitial` uses it for `side1`. Only one-sided extents are rewritten -
+that is the case where the two fields describe the same distance; two-sided and
+symmetric extents keep their per-side values. Covered by four cases in
+`extrudeCreationState.test.ts`. `pnpm test:ui` 25 files / 146 tests,
+`tsc --noEmit` and `pnpm lint` clean.
+
+### Viewport grid: a nearly edge-on view no longer overflows the array
+
+Reported as `uncaught error: Invalid array length` in the Logs panel, repeating
+on every rendered frame right after a sketch plane was redefined.
+
+Cause: `getGridViewBounds` projects the four viewport corners onto the grid plane
+and takes their span. It rejected a ray only when `|normal · direction| <= 1e-6`,
+so a view a thousandth of a degree off edge-on still projected the corners onto
+hits ~1e8 mm away. At 0.1 mm spacing that is ~1e9 line pairs, and
+`buildDynamicGrid` pushed until `Array.push` refused the length. Redefining a
+sketch onto a face that is edge-on to the current camera is precisely how a view
+lands there — the sketch was innocent, the grid was not.
+
+Changes:
+
+1. `GRID_MIN_PROJECTION_DOT` (0.05, about 3 degrees from edge-on): below it the
+   plane is effectively edge-on and the grid falls back to the local grid around
+   the target — the path that already handled exactly-parallel views. Projected
+   bounds that come out non-finite fall back the same way.
+2. `GRID_MAX_LINES_PER_AXIS` (2000): a hard cap in `buildDynamicGrid`, so a
+   degenerate projection can cost one bounded frame instead of crashing the
+   render loop. A legitimate grid needs a few hundred lines because the spacing
+   tracks the view height, so the cap never clips a real grid. The step is
+   guarded against 0 or NaN as well.
+
+Tests: `src/layout/viewport/grid.test.ts` (registered in `test:ui`) — an
+almost-edge-on camera must yield bounds under 1000 mm, absurd bounds must still
+build at most 20 000 vertices, and a face-on camera must still cover a 200 mm
+viewport. Verified red before the fix (1e8 mm span) and green after.
+`pnpm test:ui` **25 files / 142 tests**, `tsc --noEmit` and `pnpm lint` clean.
+
+### Sketch plane: coplanar faces are an exact binding, not an ambiguous one
+
+Reported: a sketch showed the blue "Sketch plane re-bound to a near-identical
+face" badge, and redefining the sketch plane would not clear it.
+
+Cause: `resolve_face_fingerprint` matches a face by its PLANE, then treated any
+tie within 95 % as ambiguous. An exact tie is not ambiguous, and it is common:
+`projects/test.polysmith` imports
+`ESP32-P4C5-Module_Enclosure_4inch_Back_V1.0.step`, whose 323 faces include
+**three separate `PLANE` entities at the identical placement** (one per coplanar
+patch of the face the sketch sits on). All three scored 1.0, so every refresh
+re-raised `dependency_ambiguous`. Redefining to any of the three re-created the
+same tie, which is why the badge survived the user's attempt to fix it.
+
+Changes:
+
+1. The resolver now classifies each candidate as **exact** (normal within
+   1e-4 rad and perpendicular offset within 1 µm) or merely **near**. An exact
+   match clears the flag and keeps the stored face index when it is still exact,
+   so a rebuild no longer rewrites a face id for no reason. The 95 % tie rule now
+   applies to the near set only. The offset is measured perpendicular to the
+   plane: an in-plane offset is not a different plane, and coplanar pieces may
+   carry their own plane origins.
+2. `redefine_sketch_plane` clears `dependency_ambiguous` /
+   `dependency_ambiguous_warning` along with the broken pair. Leaving them set is
+   the same defect class as `update_extrude_profiles` keeping
+   `dependency_broken` after a successful re-bind (Sketch-Defect-Log): the alarm
+   outlived the fix. The following refresh re-raises them if the new binding is
+   still fuzzy.
+3. Documented as defense 6 in `wiki/Topological-Naming-Problem.md`, including
+   why an exact tie is safe (a sketch depends on the plane, not the face).
+
+Test: `test_coplanar_faces_keep_their_sketch_healthy` in
+`tests/face_projection_arc_test.cpp` cuts a band through a plate so its top face
+becomes two coplanar pieces, sketches on one and asserts no ambiguity. Verified
+red before the fix (it reproduced the exact badge text) and green after.
+`pnpm test:core` **94/94**. On the reported project the sketch loads with
+`dependency_broken=false`, `dependency_ambiguous=false` and the badge text
+cleared, while the downstream cut extrude stays healthy.
+
+### Extrude: boolean operations follow the bodies, not a feature allow-list
+
+Reported: "I cannot choose any operation from the dropdown except New Body. The
+Join operation is automatically chosen on selecting a new surface to extrude."
+On `projects/test.polysmith` (a `root_part` with a `step_import` body, a sketch
+on its face and `extrude mode=join target=feature-11`) the join itself worked, so
+the core was fine and the panel was not.
+
+Cause: `canCombineExtrudeWithExistingBody` answered "is there a body to combine
+with?" by scanning the feature history for a `box`, a `cylinder` or an `extrude`.
+Every other way of owning a solid - STEP import, Convert Mesh, revolve, loft,
+sweep, a copied body - therefore left Join/Cut/Intersect unselectable. Meanwhile
+picking a face had already resolved the mode to Join, so the panel *showed* Join
+while the dropdown silently rejected every choice except New Body. The 2026-11-26
+mesh-import work had already added the correct predicate
+(`booleanTargetBodies`: the live bodies the target dropdown offers, minus mesh
+shells) - the operation gate was simply still asking the old question.
+
+Changes:
+
+1. `extrudeOperationAvailability(booleanTargetCount, profileCount)` in
+   `app/extrudeCreationState.ts` is now the only source of truth for which
+   operations the panel offers, fed from the same list the target dropdown
+   renders. Join also stays available for several touching profiles with no
+   target, which is how multi-profile merge already behaved.
+2. The dropdown disables an unavailable operation instead of accepting the click
+   and doing nothing - the silent no-op is what read as "the dropdown is broken".
+3. Deleted the stale plumbing behind it: `canCombineExtrudeWithExistingBody`
+   (appState), the `canCombineWithExistingBody` field on `ActiveExtrudeAction`
+   and its four producers. Two predicates answering "can this join?" was the
+   defect; keeping one is the fix.
+
+Tests: `extrudeOperationAvailability` cases in
+`app/extrudeCreationState.test.ts`, including the reporting document (a
+`step_import` body with no box/cylinder/extrude in the history must still offer
+Join, Cut and Intersect). `pnpm test:ui` 24 files / 139 tests, `tsc --noEmit`
+clean, `pnpm lint` clean.
+
+### Vendored libraries: zlib 1.4, libharu 2.4.6
+
+Both are in-tree copies (not submodules), so this was a file replacement rather
+than a SHA move. The trees were checked against the upstream tarballs first: the
+vendored 1.3.1 / 2.4.4 copies were **byte-identical** to upstream, so no local
+patch had to be preserved.
+
+| | before | after |
+|---|---|---|
+| zlib | 1.3.1 | **1.4** (tarball SHA-256 matches zlib.net) |
+| libharu | 2.4.4 | **2.4.6** |
+
+Both sit on a real code path, which is why they were worth doing now: zlib
+decompresses the B-rep snapshot container, and libharu parses the osifont TTF the
+drawing export embeds. zlib 1.4 is the first release after the 7ASecurity audit
+batch (1.3.2) that this tree skipped, so it lands the `inflateGetDictionary` /
+`inflateSync` / `inflatePrime` / `deflatePrime` / `inflateBack` out-of-bounds
+fixes at once; libharu 2.4.6's headline change is TTF parse hardening
+(`hpdf_fontdef_tt.c`: glyph-count and metric-table validation, format-0/4 cmap
+null checks, `units_per_em == 0` rejection).
+
+Build integration (`native/cad-core/CMakeLists.txt`):
+
+1. zlib 1.4 renamed `ZLIB_BUILD_EXAMPLES` to `ZLIB_BUILD_TESTING` and split the
+   former single build into `ZLIB_BUILD_SHARED` / `ZLIB_BUILD_STATIC`. The shared
+   one and `ZLIB_INSTALL` are now switched off explicitly (no install step here).
+   The `zlibstatic` CMake target name is unchanged, so nothing else moved; only
+   the produced MSVC file name becomes `libzs.lib` (1.3.x produced `zsd.lib`),
+   which nothing in the tree names.
+2. libharu 2.4.6 reduced `include/hpdf_config.h.cmake` to its four feature
+   switches; `LIBHPDF_STDC_HEADERS` and the autoconf `LIBHPDF_HAVE_*_H` /
+   `LIBHPDF_PACKAGE_*` entries are gone, so the stale
+   `set(LIBHPDF_STDC_HEADERS 1)` was dropped. Its `src/*.c` list is unchanged (59
+   files), so the hand-written source list still matches, and
+   `cmake/modules/haru.cmake` (removed upstream) was never included by the core.
+3. **zlib 1.4 generates `zconf.h` by reading `third_party/zlib/zconf.h`** (first
+   245 bytes, then a `#cmakedefine` block, then the remainder) and caches the
+   result behind `ZLIB_CONF_WRITTEN`. The 1.3.1 vendoring had no `zconf.h` in the
+   tree - git's copy is `zconf.h.included` - and deleting it makes the configure
+   fail. Worse, a configure that *fails* on the missing file still writes an
+   empty `zconf.h.cmakein` and caches `ZLIB_CONF_WRITTEN=TRUE`, so the retry
+   "succeeds" and silently builds against a 76-byte `zconf.h`. Clear that cache
+   entry if it is ever suspect: `cmake ... -U ZLIB_CONF_WRITTEN -U
+   ZLIB_DEF_WRITTEN -U ZLIB_MAP_WRITTEN`.
+4. The tarballs carry CRLF in their docs and bindings; the trees are normalized
+   to LF per `.gitattributes` (`* text=auto eol=lf`), which is how the previous
+   copies were checked out. Genuinely binary files keep their bytes.
+
+Verified with `pnpm core:build` (clean) and `pnpm test:core` **94/94**, including
+`cad_core_drawing_pdf_export_test` (font embedding plus the deflated content
+stream it inflates) and `stl_import_test` test 25 (snapshot container round-trip
+over all 256 byte values, i.e. `compress2` / `uncompress` on the new zlib).
+
+### Submodules: OCCT 8.0.2, FreeType 2.15.0, planegcs 1.3
+
+| submodule | before | after |
+|---|---|---|
+| OCCT | `8.0.1.dev-37dd5686` (mirror `fovezea/OCCT8`) | **`V8_0_2`** = `83f9abe9` (official `Open-Cascade-SAS/OCCT`) |
+| FreeType | `VER-2-14-3` = `0a0221a1` | **`VER-2-15-0`** = `37515cf5` |
+| planegcs | `1.1.6-1-g5fd44688` | **`1.3`** = `1ac3ad9` |
+
+- `.gitmodules` now points at the official OCCT repository. The mirror carried no
+  tags at all, so a pinned release was not resolvable from it - and it turned out
+  to be a pure copy of upstream (its head was OCCT's own "Bump version to
+  8.0.1.dev", authored by `dpasukhi@opencascade.com`), so no local patch was lost
+  in the move.
+- 8.0.2 lands in areas this branch touches: boolean result handling, BREP read,
+  mass properties, meshing and STEP. FreeType rides along as OCCT's text
+  dependency and is rebuilt into `third_party/freetype-install` (2.15.0, static).
+- planegcs 1.3 changes **nothing we compile**. The core builds the five solver
+  units straight out of `third_party/planegcs/planegcs/`, and the 1.1.6..1.3 diff
+  there is its WASM `CMakeLists.txt` plus TypeScript bindings - the solver
+  sources are byte-identical. The pin is current, the code is the same.
+- The OCCT rebuild is incremental and correct rather than skipped: 151 `.cxx` and
+  7 headers changed between the two revisions, 1133 objects were rebuilt
+  (template `.lxx` and header fan-out), and all 49 toolkit DLLs relinked.
+
+The pins only become permanent once staged: until `git add third_party/occt8
+third_party/freetype third_party/planegcs`, a `git submodule update` (and hence
+`pnpm deps:sync` or `bootstrap`) resets them to the recorded SHAs.
+
+Verified after the bump: `pnpm core:rebuild` clean and `pnpm test:core`
+**94/94** again, including the STEP import/export, boolean, fillet and meshing
+suites that exercise the changed kernel.
+
+## 2026-11-26
+
+### STL import and mesh conversion: measured, bounded, cached
+
+Reported as "the conversion to body makes the program very slow". The comparison
+that found the cause was SolidCraft's mesh path (`crates/io/src/lib.rs`,
+`crates/kernel/src/meshbody.rs`, `crates/kernel/src/mesh_convert.rs`): an
+imported STL there is a **mesh body** — positions + indices, no B-rep at all —
+and its conversion reconstructs **only closed constant-section prisms**,
+refusing everything else in bounded time. PolySmith imported the STL into OCCT
+(one planar face per triangle) and then sewed *any* watertight mesh into a
+first-class B-rep body.
+
+Measured on the current core (`projects/caster.stl`, 10 480 triangles) and on
+the saved `projects/test.polysmith`:
+
+| | before | after |
+|---|---|---|
+| STL re-read + re-meshed per compile | 1.54 s | 0.38 s (one read, then a stat) |
+| `convert_mesh_to_body`, 10 480 triangles | 5.51 s → a 5 988-face body | 0.9 s → a 2 400-face faceted body (see the section below) |
+| viewport per geometry change, converted body | 3.44 s, 4 143 KB | the body is now built from the mesh topology, so the per-face cost is gone |
+| `test.polysmith` on disk | 36.4 MB | **14.65 MB** (upgraded on load, no reconversion) |
+| `test.polysmith` per geometry change | ~18 s extrapolated (31 602 faces enumerated) | **1.40 s**, ~4.5 MB before the mesh-delta cache |
+| `test.polysmith` snapshot | 36.95 MB ASCII, 31 602 faces | 14.6 MB container, faces not selectable (warned once) |
+| undo stack with that snapshot | 30 steps × 35.2 MB ≈ 1 GB | 30 × 14.6 MB ≈ 440 MB |
+
+Changes:
+
+1. **The conversion is bounded.** `convert_mesh_to_solid` returns a
+   `MeshConversionOutcome` (shape + reason + face counts) and never runs
+   `ShapeUpgrade_UnifySameDomain` on more than `kMaxUnifyFaceCount` faces, which
+   is where the minutes went. What it does instead of refusing is the section
+   "A faceted conversion instead of a refusal" below.
+2. **The STL is read once.** `build_mesh_import_shape(feature_id, params)`
+   caches the shape and validates it against the file's size and write time on
+   every call: an unchanged file is read + meshed once per session, while an
+   edited or deleted one still takes effect immediately (`dependency_broken`
+   unchanged). 1.54 s per edit → the stat alone.
+3. **The converted solid is parsed once.** `mesh_to_body` keeps its live handle
+   in `import_runtime` (the `step_import` pattern) instead of running
+   `BRepTools::Read` on the snapshot every compile. `clear_imported_shapes` +
+   `clear_mesh_import_shape_cache` drop both on document create/load.
+4. **Snapshots are compressed.** `shape_snapshot.h` stores B-rep snapshots as
+   `PSBR1:<bytes>:<base64 deflate>` instead of raw BRepTools ASCII: 35.2 MB →
+   10.98 MB deflated → 14.6 MB stored (base64 is required for a JSON string).
+   A document saved before the container is upgraded **on load**
+   (`shape_snapshot_upgrade`), so `test.polysmith` re-saves at 14.65 MB with no
+   reconversion. Pre-container files still load — anything without the magic is
+   treated as plain ASCII. Note the base64 encoder went through
+   `unsigned char`: `static_cast<unsigned>(char)` sign-extends bytes ≥ 0x80 and
+   silently corrupted every snapshot's first quartet while keeping its length —
+   test 25 now round-trips all 256 byte values to pin that.
+5. **A converted soup stops shipping faces.** `mesh_to_body` bodies above
+   `kMaxPickFaceCount` (4000) emit no per-face pick records, exactly like a
+   `mesh_import` body: they still render, export, measure and take booleans, and
+   clicks resolve to the body. This is what heals an already-saved document
+   (test.polysmith's 31 602-face body: ~18 s → 1.4 s per geometry change, with a
+   one-time viewport warning naming the body and the limit).
+6. **The conversion narrates itself and is awaited.** `convertMeshToBody` uses
+   `runBusyOperation` + `sendCoreCommandAwaited` (the `importStep` pattern) with
+   a new `busy.convert_mesh` label, and the core logs read / sew / merge timings
+   under the `mesh_import` tag, so the 10 s silence watchdog sees progress
+   instead of failing the commands queued behind it. A refusal now throws, so the
+   context menu no longer reports "mesh converted to body" when nothing was made.
+7. **The unify guard refuses instead of skipping.** Above the input cap the merge
+   is not attempted (the old code skipped it and kept the faceted solid — exactly
+   the body that caused the slowdown).
+
+Tests: `stl_import_test` 23 (a 2 400-face soup is refused in bounded time with
+the document unchanged), 24 (unchanged STL → same TShape; re-written → re-read;
+deleted → null), 25 (container round-trip + legacy ASCII pass-through).
+
+### The refusal greyed out the whole ribbon — that was the "crash"
+
+Reported the same day: converting a dense STL shows the warning and then "the
+app crashes".
+
+**Not a crash, and not the core.** Driving the reported file
+(`s20_FE_case_v4.stl`, 36 960 triangles) through the exact sequence — import,
+convert, convert again, undo, redo, add a box, delete, save, load — the core
+answers every command and stays alive (final exit 0). The app logged no
+uncaught error, no unhandled rejection and no render error
+(`%APPDATA%\polysmith\ui-errors.log` is empty for that window), and Windows
+logged no application fault.
+
+**The cause was the status machine.** `getStatusFromMessage` mapped *any*
+`error` event to `status: "error"`, and `AppTopBar` passes
+`disabled={status !== "connected"}` to the ribbon. A refused command sends no
+follow-up commands, so no later event restored the status: the toolbar went
+grey and stayed grey until the core was restarted — which is what read as a
+crash, and restarting is what actually lost the document. Every failing command
+had this latent bug; the refusal was simply the first one with nothing after it.
+
+Fixes:
+
+- an `error` event no longer moves the connection status (`return prevStatus`).
+  A command that failed is not a broken connection: the core answered and goes
+  on serving. Genuine connection failures still set `"error"`
+  (`onCadCoreError`, `reportCoreError`). The failure is still surfaced — the
+  error event is toasted and logged.
+- regression test `apps/desktop-ui/src/state/coreStatus.test.ts` (refusal keeps
+  `connected`; an unknown event keeps the previous status; a `log` re-asserts
+  `connected`).
+
+**Is refusing that file right?** Measured with the input cap lifted: 36 960
+triangles sew in 9.6 s and merge to **31 602 faces** in 2.6 s — it is a faceted
+surface, not a prismatic part, and it is the same 31 602-face body that made the
+old `test.polysmith` slow.
+
+That measurement was right; the conclusion drawn from it was not. Refusing cost
+the user the only thing they wanted, a body, and "Fusion does it easily and it is
+still fast" is the correct standard. What shipped is the section below.
+
+### A faceted conversion instead of a refusal
+
+Fusion's *faceted* mesh conversion does not sew or fit anything: it copies the
+mesh's own topology into the B-rep. That is now the first tier of
+`convert_mesh_to_solid` (`build_faceted_solid`):
+
+- read the STL with `RWStl` (welded nodes + triangles) and weld the nodes on a
+  quantized key;
+- one `TopoDS_Edge` per undirected mesh edge, shared by both its triangles;
+- one planar face per triangle, on a wire of those shared edges, with pcurves
+  built per (edge, face) by `BRepLib::BuildPCurveForEdgeOnPlane` — a hand-built
+  face has 3D edges but no 2D representation, which is
+  `BRepCheck_NoCurveOnSurface` and which booleans trip over;
+- one shell per **connected component** (union-find over the shared edges) and
+  one solid per shell, so a multi-part STL gives a compound of solids;
+- above `kMaxUnifyFaceCount` (10 000) the coplanar merge is skipped and the body
+  stays faceted, which is a usable body.
+
+Measured on the reported file (`s20_FE_case_v4.stl`, 36 960 triangles):
+
+| | |
+|---|---|
+| faceted build | **4.4 s** (nodes 2 ms, 55 440 edges 52 ms, 36 960 faces with pcurves 861 ms, 1 solid 261 ms, then pre-meshing it) |
+| `convert_mesh_to_body` end to end | **7.5 s** (the remainder is the creation snapshot and the undo copy) |
+| result | **one valid solid, 31 602 faces after the merge** (largest face 5 218 mm2): booleans, measure, sections, export, CAM and **sketch on a face** |
+| viewport after the conversion | 4.9 s once, 0.14 s cached; 800 faces selectable |
+| per later edit | ~3.3 s, tessellating a 31 602-face body |
+
+Smaller meshes are unchanged: a box STL still becomes a 6-face body, the L-shape
+fixture 8, and a 4 800-triangle / 400-part STL becomes **400 valid solids in
+0.42 s**.
+
+Three defects the work surfaced, all pinned by test 23:
+
+- `ShapeFix_Solid`'s general repair took **7.2 s** on 4 800 faces and fixed
+  nothing; the real defect was the missing pcurves, which cost 109 ms to build.
+- One shell spanning disconnected islands is `BRepCheck_NotConnected`, not a
+  solid, so shells are built per component.
+- A `BRepCheck_Result::Status()` list can be non-empty and still hold only
+  `BRepCheck_NoError`; the first non-zero entry is the complaint.
+
+The sew-and-merge path stays as the fallback for a mesh whose topology cannot
+close (an open or non-manifold STL). The face-count refusal is gone.
+
+### Sketching on the converted body (the reason to convert at all)
+
+A body you cannot sketch on is not usable, and Fusion lets you. Two things stood
+in the way, both now fixed:
+
+1. **Faces have to be faces.** The coplanar merge is what turns a flat region
+   into ONE face, so it is not tidiness - it is what makes the body sketchable.
+   It now runs up to kMaxUnifyFaceCount = 50000 (2.6 s on the reported part,
+   36 960 -> 31 602 faces). Its largest face is **5 218 mm2**, so the part does
+   have real flat regions.
+2. **Faces have to be pickable.** Above kMaxPickFaceCount (4 000) the viewport
+   used to emit NO face records, which is why nothing could be selected. It now
+   emits the **largest kSelectedPickFaceCount (800)** by area: a facet is not a
+   sketch target, a flat region is. Ranking is by area from each face's own
+   triangulation (~2 us per face, no surface adaptors), so it costs ~0.2 s per
+   geometry change, not the 18 s full enumeration did.
+
+Verified end to end on the reported STL: pick eature-3:face:15 (the largest
+face, 5 218 mm2), start_sketch_on_face, draw a rectangle, finish - the sketch
+lands on the converted body. Pinned by stl_import_test 26 (an 800-part body
+emits 800 selectable faces and a rectangle lands on one).
+
+### A boolean into the mesh body left a third body ("plugged on both")
+
+Reported: after sketching on the converted body and extruding a plug, BOTH the
+mesh and the converted body looked plugged, and hiding either one still showed
+the plug. The saved document said why: `feature-5` (Mesh Import, 36 960
+triangles) and `feature-6` (Convert Mesh) were both unchanged, and `feature-8`,
+a 12-triangle solid, was a THIRD body. The extrude carried `mode: join` with
+`target_body_id: feature-5` — the mesh body the Extrude panel offered — and the
+compiler took its "boolean failed: degrade to an independent body" branch, so the
+plug became its own body instead of joining into anything.
+
+Fixes:
+
+- **Core** (`extrude_profiles`): a boolean extrude whose explicit target is a
+  `mesh_import` body is refused before anything is created, naming the body and
+  saying what to do (Convert Mesh first, or New Body). A surface cannot take a
+  boolean, and a silent third body is worse than an error.
+- **UI** (`booleanTargetBodies` in `extrudeCreationState.ts`): mesh bodies are no
+  longer listed as Extrude targets, in the pending preview and the active one
+  alike. An entry that cannot work must not be offered.
+
+Verified end to end on the reported STL: join into the mesh body → refused with
+"Mesh body 'Mesh Import' is a surface, not a solid ..."; join into the converted
+body → accepted, **two** bodies, the converted body growing 35 598 → 35 632
+triangles. Tests: `stl_import_test` 27 plus two cases in
+`extrudeCreationState.test.ts`.
+
 ## 2026-11-19
 
 ### View cube: it turns about the vertical axis now, and says which axis it means

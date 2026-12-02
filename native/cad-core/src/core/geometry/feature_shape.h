@@ -20,6 +20,11 @@ TopoDS_Shape build_plugin_feature_shape(
     const PluginFeatureParameters& parameters);
 TopoDS_Shape build_mesh_import_shape(
     const MeshImportFeatureParameters& parameters);
+// Cached form: reads the STL once per session unless the file changed. See
+// mesh_import_helpers.h.
+TopoDS_Shape build_mesh_import_shape(
+    const std::string& feature_id,
+    const MeshImportFeatureParameters& parameters);
 TopoDS_Shape build_step_import_shape(const std::string& feature_id);
 TopoDS_Shape build_iges_import_shape(const std::string& feature_id);
 

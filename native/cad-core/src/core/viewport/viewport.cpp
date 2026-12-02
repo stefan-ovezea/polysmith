@@ -133,6 +133,19 @@ constexpr int kMaxImportPickEdgeCount = 8000;
 constexpr double kOversizedImportMinEdgeLength = 1.0;
 constexpr std::size_t kOversizedImportMaxEdges = 8000;
 
+// Per-face pick budget for a converted mesh body. Above this count the body
+// emits only its LARGEST kSelectedPickFaceCount faces: a facet is not a sketch
+// target, a flat region is, and each emitted face costs a surface adaptor, a
+// centre/normal probe and a signature (measured 0.57 ms) plus one pick object in
+// the UI. Emitting none of them - which is what this used to do - made the body
+// impossible to sketch on, i.e. not worth converting.
+constexpr int kMaxPickFaceCount = 4000;
+// How many of them are emitted once the budget is exceeded (largest by area).
+// 800 covers every flat region of a real part many times over (the reported
+// 36 960-face case has 31 602 faces and only a few hundred worth picking) while
+// keeping the per-geometry-change enumeration under half a second.
+constexpr int kSelectedPickFaceCount = 800;
+
 void append_cached_body_topology(
     const DocumentState& document,
     const CompiledBodies& compiled_bodies,
@@ -142,6 +155,9 @@ void append_cached_body_topology(
     std::vector<ViewportSolidFace>& solid_faces) {
   static std::mutex cache_mutex;
   static ViewportBodyTopologyCache cache;
+  // Bodies already reported as past the per-face budget, so the warning lands
+  // once instead of on every viewport rebuild.
+  static std::set<std::string> warned_oversized_face_bodies;
 
   std::lock_guard<std::mutex> lock(cache_mutex);
   if (cache.populated && cache.document_id == document.id &&
@@ -187,7 +203,12 @@ void append_cached_body_topology(
       continue;
     }
     const std::string& kind = feature_it->second->kind;
-    if (kind != "step_import" && kind != "iges_import") {
+    // `mesh_to_body` is included: a converted STL is a triangle-soup solid with
+    // one edge per triangle boundary (47k triangles -> 37.8k edges on
+    // projects/test.polysmith), and it needs the same edge budget the imported
+    // assemblies get, or it renders as wireframe and floods the pick layer.
+    if (kind != "step_import" && kind != "iges_import" &&
+        kind != "mesh_to_body") {
       continue;
     }
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edge_map;
@@ -248,7 +269,8 @@ void append_cached_body_topology(
     // per adjacent face, roughly doubling the count), computed only for
     // imported kinds (see kMaxImportPickEdgeCount).
     int import_edge_count = 0;
-    if (body_kind == "step_import" || body_kind == "iges_import") {
+    if (body_kind == "step_import" || body_kind == "iges_import" ||
+      body_kind == "mesh_to_body") {
       NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edge_map;
       TopExp::MapShapes(body.shape, TopAbs_EDGE, edge_map);
       import_edge_count = edge_map.Extent();
@@ -256,6 +278,80 @@ void append_cached_body_topology(
     const bool oversized_import =
         import_edge_count > kMaxImportPickEdgeCount ||
         oversized_import_document;
+
+    // A converted mesh body past the per-face budget emits no per-face records
+    // (see kMaxPickFaceCount): its faces are triangulation facets, not
+    // selectable faces, and enumerating them was the whole cost of the body.
+    int import_face_count = 0;
+    if (body_kind == "mesh_to_body") {
+      NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> face_map;
+      TopExp::MapShapes(body.shape, TopAbs_FACE, face_map);
+      import_face_count = face_map.Extent();
+    }
+    const bool oversized_face_body = import_face_count > kMaxPickFaceCount;
+    // A converted mesh body can carry tens of thousands of faces, and every one
+    // of them costs a surface adaptor, a centre/normal probe and a signature to
+    // emit (measured 0.57 ms). Emitting none of them - the old behaviour - made
+    // the body impossible to sketch on, which is the whole point of converting
+    // it. Emitting the LARGEST ones is the useful subset: a facet is not a
+    // sketch target, a flat region is, and a flat region is what merging the
+    // coplanar facets produced. Area comes from the face's own triangulation
+    // (~2 us per face, no adaptors), so the ranking is cheap.
+    std::vector<char> keep_face;
+    if (oversized_face_body) {
+      NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> face_map;
+      TopExp::MapShapes(body.shape, TopAbs_FACE, face_map);
+      std::vector<std::pair<double, int>> by_area;
+      by_area.reserve(static_cast<std::size_t>(import_face_count));
+      for (int i = 1; i <= face_map.Extent(); ++i) {
+        const TopoDS_Face face = TopoDS::Face(face_map(i));
+        if (face.IsNull()) {
+          continue;
+        }
+        TopLoc_Location location;
+        const occ::handle<Poly_Triangulation> triangulation =
+            BRep_Tool::Triangulation(face, location);
+        double area = 0.0;
+        if (!triangulation.IsNull()) {
+          for (int triangle = 1; triangle <= triangulation->NbTriangles();
+               ++triangle) {
+            int n1 = 0;
+            int n2 = 0;
+            int n3 = 0;
+            triangulation->Triangle(triangle).Get(n1, n2, n3);
+            const gp_Pnt& a = triangulation->Node(n1);
+            const gp_Pnt& b = triangulation->Node(n2);
+            const gp_Pnt& c = triangulation->Node(n3);
+            area += gp_Vec(a, b).Crossed(gp_Vec(a, c)).Magnitude() * 0.5;
+          }
+        }
+        by_area.emplace_back(area, i - 1);
+      }
+      const std::size_t wanted =
+          std::min<std::size_t>(static_cast<std::size_t>(kSelectedPickFaceCount),
+                                by_area.size());
+      std::partial_sort(
+          by_area.begin(),
+          by_area.begin() + static_cast<std::ptrdiff_t>(wanted), by_area.end(),
+          [](const auto& left, const auto& right) {
+            return left.first > right.first;
+          });
+      keep_face.assign(static_cast<std::size_t>(import_face_count), 0);
+      for (std::size_t index = 0; index < wanted; ++index) {
+        keep_face[static_cast<std::size_t>(by_area[index].second)] = 1;
+      }
+      if (warned_oversized_face_bodies.insert(body.id).second) {
+        const double largest = by_area.empty() ? 0.0 : by_area.front().first;
+        log_info("viewport",
+                 "Body '" + label + "' has " +
+                     std::to_string(import_face_count) +
+                     " faces (largest " +
+                     std::to_string(static_cast<int>(largest + 0.5)) +
+                     " mm2); its largest " + std::to_string(wanted) +
+                     " are selectable, so a sketch can be placed on the flat "
+                     "regions. The facet-sized rest is not pickable.");
+      }
+    }
 
     // Imported meshes emit NO per-edge/per-vertex pick entries: their
     // raw triangle soup carries ~10k facet edges + ~4.7k facet
@@ -327,7 +423,8 @@ void append_cached_body_topology(
                            body_kind,
                            document,
                            document.selected_face_id,
-                           next.solid_faces);
+                           next.solid_faces,
+                           oversized_face_body ? &keep_face : nullptr);
     }
   }
 

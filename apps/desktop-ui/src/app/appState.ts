@@ -140,9 +140,6 @@ export interface ActiveExtrudeAction {
   initialParameters: ExtrudeFeatureParameters | null;
   initialTargetBodyId: string | null;
   profileCount: number;
-  // Snapshot of "did the document have any other solid bodies before the
-  // user invoked this extrude?" - drives whether Join/Cut are offered.
-  canCombineWithExistingBody: boolean;
   // Set when the panel was opened to *edit* an existing extrude (via
   // double-click in the timeline) rather than to dial in a freshly-
   // created one. On cancel we restore these values instead of calling
@@ -163,17 +160,6 @@ export interface ActiveExtrudeAction {
   } | null;
 }
 
-export function canCombineExtrudeWithExistingBody(
-  documentState: DocumentState | null,
-) {
-  return (documentState?.feature_history ?? []).some(
-    (entry) =>
-      entry.kind === "box" ||
-      entry.kind === "cylinder" ||
-      entry.kind === "extrude",
-  );
-}
-
 export function activeExtrudeActionFromCreatedFeature({
   createdFeature,
   featureId,
@@ -181,7 +167,6 @@ export function activeExtrudeActionFromCreatedFeature({
   mode,
   targetBodyId,
   profileCount,
-  canCombineWithExistingBody,
 }: {
   createdFeature: FeatureHistoryEntry | null | undefined;
   featureId: string;
@@ -189,7 +174,6 @@ export function activeExtrudeActionFromCreatedFeature({
   mode: ExtrudeMode | null;
   targetBodyId: string | null;
   profileCount: number;
-  canCombineWithExistingBody: boolean;
 }): ActiveExtrudeAction {
   const createdParams = createdFeature?.extrude_parameters;
   return {
@@ -204,7 +188,6 @@ export function activeExtrudeActionFromCreatedFeature({
     initialTargetBodyId: createdParams?.target_body_id ?? targetBodyId ?? null,
     profileCount,
     originalSnapshot: null,
-    canCombineWithExistingBody,
   };
 }
 

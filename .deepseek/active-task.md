@@ -1,8 +1,32 @@
-# CURRENT - 2026-11-20: viewport payload cut in half; cube shipped
+# CURRENT - 2026-12-02: extrude fixes shipped; one open boolean defect
 
-`dev` carries the FreeCAD-style navigator and the first two pieces of the
-viewport-payload work. Branch `perf/viewport-protocol` (merged into `dev`) holds
-the measurements, the plan and the code.
+Branch `perf/body-compile-cache`, HEAD `f0c479b2` (pushed to origin, which had no
+upstream before). Today's extrude/sketch/viewport work is committed there; the
+vendored-library bumps (zlib 1.4, libharu 2.4.6, OCCT V8_0_2, FreeType 2.15.0,
+planegcs 1.3) ride in the same commit.
+
+## OPEN DEFECT — a CUT that matches an existing bore removes nothing on a STEP body
+
+Full write-up with the measurements and everything already ruled out:
+`wiki/Implementation-Log.md`, entry "2026-12-02 — OPEN DEFECT (not fixed)".
+
+Short form: on `projects/test.polysmith` a cut whose cylinder has exactly the
+bore's radius (9.6793) is a no-op — the boolean returns `IsDone() = 1` with the
+target volume unchanged (35 571.46 mm³ before and after). There IS material across
+the bore (`y = −19.5 … −18.0` by ray parity), so the cut should remove it. The
+same cut on a plain body works (8000 → 7216.6 mm³ through hole). Fuzzy values up
+to 1e-2, a tool grown up to 1 %, the compound path and per-solid cuts all left the
+volume identical, so this is the BOP against the imported target, not the extent
+math.
+
+Uncommitted experiments in the tree (do not treat as a fix):
+`body_boolean_helpers.inc` (`cut_shape`: fuzzy, volume check, grown retry,
+per-solid fallback), `compile_bodies_feature_insert.inc` (both branches call it),
+`body_compiler.cpp` (includes).
+
+Next step: a minimal C++ repro (wall with a coincident bore + a web) in
+`native/cad-core/tests/`, then try `ShapeFix_Shape` on the imported target,
+`BOPAlgo` with glue, and subtracting `Common(target, tool)`.
 
 ## Shipped on `dev` (2026-11-19/20)
 

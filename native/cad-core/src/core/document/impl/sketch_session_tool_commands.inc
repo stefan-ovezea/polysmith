@@ -141,6 +141,13 @@ DocumentState DocumentManager::redefine_sketch_plane(
   }
   feature_it->dependency_broken = false;
   feature_it->dependency_warning.clear();
+  // A redefinition is the user's answer to the alarm: clear the "verify this
+  // binding" flags too. Leaving them behind is the same defect class as
+  // `update_extrude_profiles` keeping `dependency_broken` after a successful
+  // re-bind (Sketch-Defect-Log) - the badge survived the fix. The refresh that
+  // follows re-raises them if the new binding is still genuinely ambiguous.
+  feature_it->dependency_ambiguous = false;
+  feature_it->dependency_ambiguous_warning.clear();
 
   // Keep the session state consistent when the redefined sketch is
   // the ACTIVE one (face picks carry active_sketch_face_id; plane

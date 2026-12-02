@@ -190,13 +190,17 @@ void normalize_extrude_parameters(const DocumentState& document,
   if (default_side) {
     params.side1.distance = abs_depth > 0.0 ? abs_depth : 10.0;
   }
+  // `mode` is NOT derived from `operation` here.
+  //
+  // This function had its own copy of that rule - including "a join without a
+  // target becomes new_body" - and it ran after every
+  // `normalize_extrude_operation_mode` call, overriding it. That is why a
+  // single-profile Join still became a separate body after the first fix: the
+  // duplicated rule silently downgraded it again. The rule now lives in exactly
+  // one place (`normalize_extrude_operation_mode`, document layer), where it can
+  // tell the multi-profile split from a real join.
   if (params.operation.empty()) {
     params.operation = params.mode.empty() ? "new_body" : params.mode;
-  }
-  if (params.operation == "join" && !params.target_body_id.has_value()) {
-    params.mode = "new_body";
-  } else {
-    params.mode = params.operation;
   }
 
   if (params.extent_mode != "one_side" && params.extent_mode != "symmetric" &&
