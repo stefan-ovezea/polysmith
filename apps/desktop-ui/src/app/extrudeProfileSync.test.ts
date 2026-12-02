@@ -77,4 +77,28 @@ describe("syncExtrudeProfileSelection", () => {
     expect(context.createExtrudeFromSelectedFace).not.toHaveBeenCalled();
     expect(context.createExtrudeFromSelectedProfiles).not.toHaveBeenCalled();
   });
+
+  // Reported: "I can still deselect the surface and no error and the body shows
+  // up." Emptying the feature rebuilds the body without the cut, so the material
+  // it removed comes back. An edit session must keep its committed surfaces
+  // instead of pushing an empty profile list.
+  it("keeps the feature intact when an edit session empties its selection", () => {
+    const ref = { current: "profile-1" };
+    const context = contextFor(ref);
+    const action: ActiveExtrudeAction = {
+      ...pendingAction(),
+      phase: "active",
+      featureId: "feature-7",
+      featureIds: ["feature-7"],
+    };
+
+    syncExtrudeProfileSelection({ extrudeAction: action, ...context });
+
+    expect(context.updateExtrudeProfiles).not.toHaveBeenCalled();
+    const update = context.setExtrudeAction.mock.calls.at(-1)?.[0];
+    expect(update).toBeTypeOf("function");
+    const next = update(action);
+    expect(next?.profileCount).toBe(0);
+    expect(next?.profileIds).toEqual([]);
+  });
 });

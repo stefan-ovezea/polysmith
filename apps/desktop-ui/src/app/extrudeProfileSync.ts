@@ -80,14 +80,20 @@ function syncActiveProfileExtrudeEmpty(
     return;
   }
   context.lastExtrudeProfileUpdateRef.current = "";
-  void context.runAction(async () => {
-    await context.updateExtrudeProfiles(extrudeAction.featureId!, []);
-    context.setExtrudeAction((current) =>
-      current?.phase === "active" && current.featureId === extrudeAction.featureId
-        ? { ...current, profileIds: [], profileCount: 0 }
-        : current,
-    );
-  });
+  // Do NOT push an empty profile list to the core.
+  //
+  // Emptying the feature makes the body rebuild WITHOUT the operation, so an
+  // emptied CUT gives back the material it removed - "I deselect the surface and
+  // the body shows up", with nothing to explain it, and the panel was running a
+  // preview with no surfaces at all ("the preview is still sending empty
+  // request"). The feature keeps its committed surfaces until one is picked
+  // again; the panel shows "No surfaces selected" and Confirm is disabled
+  // meanwhile, and Cancel restores the selection.
+  context.setExtrudeAction((current) =>
+    current?.phase === "active" && current.featureId === extrudeAction.featureId
+      ? { ...current, profileIds: [], profileCount: 0 }
+      : current,
+  );
 }
 
 function syncPendingFaceExtrude(
