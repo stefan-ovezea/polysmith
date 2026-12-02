@@ -71,20 +71,40 @@
     }
 
     if (mode != "new_body" && !body_order.empty()) {
-      // Honor an explicit target_body_id when set and still present in
-      // the current body set; otherwise fall back to the most recent
-      // body. This keeps boolean ops well-defined even when prior body
-      // roots were consumed by a more recent boolean further upstream.
-      std::string target_id = body_order.back();
+      // Which bodies the boolean acts on.
+      //
+      // An explicit list (`target_body_ids`) applies the boolean to each of them
+      // in turn, so one cut can go through an assembly's parts - SolidCraft's
+      // `targets`. Otherwise an explicit `target_body_id`, otherwise the most
+      // recent body (the panel's "Most recent body" row), which keeps boolean ops
+      // well-defined even when prior body roots were consumed further upstream.
+      std::vector<std::string> targets;
       if (feature.kind == "extrude" &&
-          feature.extrude_parameters.has_value() &&
-          feature.extrude_parameters->target_body_id.has_value()) {
-        const std::string& requested =
-            feature.extrude_parameters->target_body_id.value();
-        if (body_shapes.find(requested) != body_shapes.end()) {
-          target_id = requested;
+          feature.extrude_parameters.has_value()) {
+        for (const auto& requested :
+             feature.extrude_parameters->target_body_ids) {
+          if (body_shapes.find(requested) != body_shapes.end()) {
+            targets.push_back(requested);
+          }
         }
       }
+      if (targets.empty()) {
+        std::string target_id = body_order.back();
+        if (feature.kind == "extrude" &&
+            feature.extrude_parameters.has_value() &&
+            feature.extrude_parameters->target_body_id.has_value()) {
+          const std::string& requested =
+              feature.extrude_parameters->target_body_id.value();
+          if (body_shapes.find(requested) != body_shapes.end()) {
+            target_id = requested;
+          }
+        }
+        targets.push_back(target_id);
+      }
+
+      // Each target is its own boolean: one target that refuses does not stop
+      // the others, which is what a cut through several parts needs.
+      for (const std::string& target_id : targets) {
       const TopoDS_Shape target_shape = body_shapes[target_id];
       if (target_shape.IsNull()) {
         polysmith::core::log_warn(
@@ -271,7 +291,9 @@
         body_frames[feature.id] = initial_frame_for_feature(feature);
         body_order.push_back(feature.id);
         result.consumed_feature_ids.insert(feature.id);
-        continue;
+        // One result body: a second target would only overwrite it, so this
+        // mode keeps the first target, as it did before targets could be many.
+        break;
       }
 
       body_shapes[target_id] = combined;
@@ -294,6 +316,7 @@
         }
         body_order.push_back(target_id);
       }
+      }  // for each target body
     } else if (mode == "cut" || mode == "intersect") {
       // A cut or intersect with no body left to act on - every target consumed
       // by an earlier cut. It must not slip into the "new body" branch below and

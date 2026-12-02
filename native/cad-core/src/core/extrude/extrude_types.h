@@ -81,6 +81,9 @@ struct ExtrudeFeatureParameters {
   std::string operation = "new_body";
   std::string intersect_result = "replace_target";
   std::optional<std::string> target_body_id;
+  // A boolean applied to several bodies at once (an empty list: the single
+  // `target_body_id`, or the most recent body as before).
+  std::vector<std::string> target_body_ids;
 };
 
 }  // namespace polysmith::core

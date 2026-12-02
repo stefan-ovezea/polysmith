@@ -275,6 +275,18 @@ parse_extrude_parameters_from_payload(const json& payload,
       payload.at("target_body_id").is_string()) {
     params.target_body_id = payload.at("target_body_id").get<std::string>();
   }
+  // Several targets: the boolean applies to each of them in turn, so one cut can
+  // go through an assembly's parts instead of one body. A single
+  // `target_body_id` still works and is what an older caller sends.
+  if (payload.contains("target_body_ids") &&
+      payload.at("target_body_ids").is_array()) {
+    params.target_body_ids.clear();
+    for (const auto& id : payload.at("target_body_ids")) {
+      if (id.is_string()) {
+        params.target_body_ids.push_back(id.get<std::string>());
+      }
+    }
+  }
   return params;
 }
 
