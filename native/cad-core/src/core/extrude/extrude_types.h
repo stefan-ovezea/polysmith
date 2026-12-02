@@ -18,6 +18,8 @@ struct ExtrudeFeatureParameters {
     double start_offset = 0.0;
     double taper_angle_degrees = 0.0;
     std::optional<std::string> target_reference_id;
+    // To Object: stop this far past the face it ends on (negative: short of it).
+    double to_offset = 0.0;
     // From Object: a face id this side STARTS at, instead of the sketch plane.
     // The distance is measured from that face along the extrusion, so the solid
     // begins there and the face is re-resolved on every rebuild.

@@ -118,6 +118,7 @@ extrude_side_from_payload(
   side.target_reference_id = read_optional_string(payload, "target_reference_id");
   side.from_reference_id = read_optional_string(payload, "from_reference_id");
   side.extend_to_face = read_optional_bool_value(payload, "extend_to_face", side.extend_to_face);
+  side.to_offset = read_optional_number(payload, "to_offset", side.to_offset);
   return side;
 }
 
@@ -137,6 +138,7 @@ json extrude_side_to_payload(
            ? json(side.from_reference_id.value())
            : json(nullptr)},
       {"extend_to_face", side.extend_to_face},
+      {"to_offset", side.to_offset},
   };
 }
 

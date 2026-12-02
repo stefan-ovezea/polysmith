@@ -352,7 +352,14 @@ void resolve_extrude_side_extent(
     throw std::runtime_error("Unable to resolve extrude extent: " +
                              side.extent_type);
   }
-  side.distance = distance.value();
+  // To Object can stop a distance past the face it ends on, or short of it
+  // (SolidCraft's `to_offset`). Only a finite end has that freedom: on a curved
+  // face the solid is trimmed at the surface, where "past it" has no meaning.
+  double resolved = distance.value();
+  if (side.extent_type == "to_object" && std::abs(side.to_offset) > 1.0e-9) {
+    resolved += side.to_offset;
+  }
+  side.distance = resolved;
 }
 
 void normalize_extrude_parameters(const DocumentState& document,

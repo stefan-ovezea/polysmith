@@ -313,6 +313,18 @@ inline polysmith::core::ExtrudeFeatureParameters::SideParameters read_extrude_si
                               side.taper_angle_degrees);
   side.target_reference_id =
       read_optional_string(side_payload, "target_reference_id");
+  // These three arrive with the panel's advanced block, which comes through this
+  // patch path rather than the full parameter parser - an edit that names a
+  // From Object face or an extended To Object needed them here or they were
+  // dropped without a word.
+  side.from_reference_id =
+      read_optional_string(side_payload, "from_reference_id");
+  side.to_offset =
+      read_optional_dimension(side_payload, "to_offset", side.to_offset);
+  if (side_payload.contains("extend_to_face") &&
+      side_payload.at("extend_to_face").is_boolean()) {
+    side.extend_to_face = side_payload.at("extend_to_face").get<bool>();
+  }
   return side;
 }
 
