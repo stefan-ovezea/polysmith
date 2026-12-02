@@ -2,6 +2,8 @@
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <Bnd_Box.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
@@ -359,6 +361,59 @@ std::optional<std::string> find_intersecting_body_for_extrude(
       continue;
     }
     if (shapes_intersect_with_volume(body.shape, candidate)) {
+      return body.id;
+    }
+  }
+  return std::nullopt;
+}
+
+// Whether the two shapes share VOLUME - not merely a face - decided by the
+// boolean's own result. Deliberately without the bounding-box fallback
+// shapes_intersect_with_volume has: that answers "their boxes meet", which is
+// true for a prism standing beside a body inside its box, and `operation: auto`
+// would then cut a body it only shares space with.
+bool shapes_share_volume(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+  if (a.IsNull() || b.IsNull()) {
+    return false;
+  }
+  try {
+    BRepAlgoAPI_Common common(a, b);
+    common.Build();
+    if (!common.IsDone()) {
+      return false;
+    }
+    for (TopExp_Explorer solid(common.Shape(), TopAbs_SOLID); solid.More();
+         solid.Next()) {
+      GProp_GProps properties;
+      BRepGProp::VolumeProperties(solid.Current(), properties);
+      if (std::abs(properties.Mass()) > 1.0e-9) {
+        return true;
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  return false;
+}
+
+std::optional<std::string> find_body_entered_by_extrude(
+    const DocumentState& document, const ExtrudeFeatureParameters& parameters) {
+  TopoDS_Shape candidate;
+  try {
+    candidate = build_extrude_shape(parameters);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (candidate.IsNull()) {
+    return std::nullopt;
+  }
+
+  const CompiledBodies compiled =
+      compile_bodies(document, /*include_meshes=*/false);
+  for (const auto& body : compiled.bodies) {
+    if (body.shape.IsNull()) {
+      continue;
+    }
+    if (shapes_share_volume(body.shape, candidate)) {
       return body.id;
     }
   }

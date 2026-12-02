@@ -39,6 +39,12 @@ void normalize_extrude_parameters(const DocumentState& document,
 // ── Extrude body-contact detection ──────────────────────────────────────
 bool shapes_intersect_with_volume(const TopoDS_Shape& a, const TopoDS_Shape& b);
 bool shapes_touch_without_volume(const TopoDS_Shape& a, const TopoDS_Shape& b);
+// The body the extrude's material goes INTO - they share volume, not merely a
+// face - for `operation: auto`. Empty when it goes into nothing, so the caller
+// joins instead. Unlike shapes_intersect_with_volume this never answers from
+// bounding boxes: a tool that merely sits inside the body's box does not count.
+std::optional<std::string> find_body_entered_by_extrude(
+    const DocumentState& document, const ExtrudeFeatureParameters& parameters);
 std::optional<std::string> find_intersecting_body_for_extrude(
     const DocumentState& document, const ExtrudeFeatureParameters& parameters);
 std::optional<std::string> find_touching_body_for_extrude(
