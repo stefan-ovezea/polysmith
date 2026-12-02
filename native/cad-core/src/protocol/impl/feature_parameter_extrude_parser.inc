@@ -275,6 +275,10 @@ parse_extrude_parameters_from_payload(const json& payload,
                                  params.intersect_result);
   params.touching =
       read_optional_string_value(payload, "touching", params.touching);
+  if (payload.contains("target_all_bodies") &&
+      payload.at("target_all_bodies").is_boolean()) {
+    params.target_all_bodies = payload.at("target_all_bodies").get<bool>();
+  }
   if (payload.contains("symmetric_offset") &&
       payload.at("symmetric_offset").is_boolean()) {
     params.symmetric_offset = payload.at("symmetric_offset").get<bool>();

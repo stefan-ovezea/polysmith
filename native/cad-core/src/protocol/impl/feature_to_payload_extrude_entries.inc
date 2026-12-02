@@ -371,6 +371,8 @@
                       : json(nullptr)},
                  {"intersect_result",
                   feature.extrude_parameters->intersect_result},
+                 {"target_all_bodies",
+                  feature.extrude_parameters->target_all_bodies},
                  {"target_body_id",
                   feature.extrude_parameters->target_body_id.has_value()
                       ? json(feature.extrude_parameters->target_body_id.value())

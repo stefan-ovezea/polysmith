@@ -103,6 +103,11 @@ struct ExtrudeFeatureParameters {
   // refused; "one_body" keeps every piece in one body.
   std::string touching = "separate";
   std::optional<std::string> target_body_id;
+  // A boolean applied to EVERY body in the model (SolidCraft's "empty targets
+  // means all bodies"). Explicit, because an empty list here has always meant
+  // "the most recent body" and re-reading it would silently re-route every
+  // existing design.
+  bool target_all_bodies = false;
   // A boolean applied to several bodies at once (an empty list: the single
   // `target_body_id`, or the most recent body as before).
   std::vector<std::string> target_body_ids;

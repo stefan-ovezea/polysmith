@@ -388,6 +388,11 @@ read_optional_extrude_parameters(
   // sends its advanced block through it.
   params.touching =
       read_optional_string(parameter_payload, "touching").value_or(params.touching);
+  if (parameter_payload.contains("target_all_bodies") &&
+      parameter_payload.at("target_all_bodies").is_boolean()) {
+    params.target_all_bodies =
+        parameter_payload.at("target_all_bodies").get<bool>();
+  }
   if (parameter_payload.contains("target_body_ids") &&
       parameter_payload.at("target_body_ids").is_array()) {
     params.target_body_ids.clear();

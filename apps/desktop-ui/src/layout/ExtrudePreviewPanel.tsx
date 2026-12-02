@@ -83,6 +83,7 @@ function advancedFromInitial(
       placement: "center",
     },
     operation: params?.operation ?? params?.mode ?? "new_body",
+    target_all_bodies: params?.target_all_bodies ?? false,
     intersect_result: params?.intersect_result ?? "replace_target",
     touching: params?.touching ?? "separate",
   };
@@ -528,7 +529,24 @@ export function ExtrudePreviewPanel({
             ) : null}
           </label>
 
-          {advanced.operation === "join" ? (
+          {advanced.operation === "cut" && availableTargetBodies.length > 1 ? (
+          <label className="mt-3 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+            <Checkbox
+              checked={advanced.target_all_bodies ?? false}
+              disabled={disabled}
+              ariaLabel={t("panels.extrude.allBodies")}
+              onCheckedChange={(checked) => {
+                updateAdvanced({ ...advanced, target_all_bodies: checked });
+              }}
+            />
+            <span>
+              {t("panels.extrude.allBodies")} -{" "}
+              {t("panels.extrude.allBodiesHint")}
+            </span>
+          </label>
+        ) : null}
+
+        {advanced.operation === "join" ? (
             <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
               {t("panels.extrude.touching")}
               <Dropdown

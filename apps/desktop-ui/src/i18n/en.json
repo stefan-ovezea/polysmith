@@ -1548,6 +1548,8 @@
       "thin": "Thin",
       "thickness": "Thickness",
       "thickness2": "Thickness outside",
+      "allBodies": "Every body",
+      "allBodiesHint": "A cut that goes through every body in the model.",
       "toOffset": "Offset past face",
       "extendToFace": "End on the face's surface",
       "fromObject": "Start at a face",

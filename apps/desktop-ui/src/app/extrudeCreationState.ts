@@ -201,5 +201,6 @@ export function activeExtrudeAdvancedParameters(
     operation,
     intersect_result: params.intersect_result,
     touching: params.touching ?? "separate",
+    target_all_bodies: params.target_all_bodies ?? false,
   };
 }

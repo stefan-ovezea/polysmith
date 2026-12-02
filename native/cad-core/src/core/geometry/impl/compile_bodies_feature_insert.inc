@@ -150,7 +150,19 @@
       // recent body (the panel's "Most recent body" row), which keeps boolean ops
       // well-defined even when prior body roots were consumed further upstream.
       std::vector<std::string> targets;
-      if (feature.kind == "extrude" &&
+      if (mode == "cut" && feature.kind == "extrude" &&
+          feature.extrude_parameters.has_value() &&
+          feature.extrude_parameters->target_all_bodies) {
+        // Every body, for a cut through an assembly: SolidCraft's "empty targets
+        // means all bodies", made explicit here so an empty list keeps meaning
+        // "the most recent body" for the designs that already rely on it.
+        for (const auto& body_id : body_order) {
+          if (body_shapes.find(body_id) != body_shapes.end()) {
+            targets.push_back(body_id);
+          }
+        }
+      }
+      if (targets.empty() && feature.kind == "extrude" &&
           feature.extrude_parameters.has_value()) {
         for (const auto& requested :
              feature.extrude_parameters->target_body_ids) {

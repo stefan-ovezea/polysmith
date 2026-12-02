@@ -47,6 +47,8 @@ export interface ExtrudeFeatureParameters {
   operation: ExtrudeOperation;
   intersect_result: "replace_target" | "new_body";
   target_body_id: string | null;
+  /** Cut into every body in the model. */
+  target_all_bodies?: boolean;
   /** Several bodies one boolean applies to (d886092e). */
   target_body_ids?: string[];
   /** What a Join makes of pieces that share no face. */

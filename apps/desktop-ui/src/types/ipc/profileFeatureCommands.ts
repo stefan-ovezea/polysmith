@@ -41,6 +41,8 @@ export interface ExtrudeAdvancedParameters {
   intersect_result: "replace_target" | "new_body";
   /** What a Join makes of pieces that share no face: refused, or one body. */
   touching?: "separate" | "one_body";
+  /** Cut into every body in the model, for one cut through an assembly. */
+  target_all_bodies?: boolean;
 }
 
 export interface ExtrudeProfileCommand {
