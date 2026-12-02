@@ -60,6 +60,29 @@ DocumentState DocumentManager::extrude_profiles(
     selected_profiles.push_back(*profile_it);
   }
 
+  // A boolean extrude (join / cut / intersect) needs a SOLID target. A
+  // `mesh_import` body is a shell of triangles: OCCT cannot fuse into it, and
+  // the compiler's "degrade to an independent body" fallback then left a third,
+  // unjoined body sitting on top of both — reported as "I just plugged one hole
+  // but now it is plugged on both". Refuse before anything is created, naming
+  // the body, so the user targets the converted body instead.
+  if (!mode.empty() && mode != "new_body" && target_body_id.has_value()) {
+    const auto target_it = std::find_if(
+        document_->feature_history.begin(), document_->feature_history.end(),
+        [&](const FeatureEntry& feature) {
+          return feature.id == target_body_id.value();
+        });
+    if (target_it != document_->feature_history.end() &&
+        target_it->kind == "mesh_import") {
+      throw std::runtime_error(
+          "Mesh body '" +
+          (target_it->name.empty() ? target_body_id.value() : target_it->name) +
+          "' is a surface, not a solid: it cannot be joined, cut or "
+          "intersected. Convert it to a body first (Convert Mesh) and target "
+          "that, or choose New Body.");
+    }
+  }
+
   const bool automatic_mode = mode.empty();
   // One shared rule with the live re-bind path, so picking surfaces before or
   // after arming Extrude builds the same model (see extrude_profile_groups).
@@ -87,14 +110,32 @@ DocumentState DocumentManager::extrude_profiles(
                                    extrude_parameters.value(),
                                    group.size() > 1);
     } else {
+      // An untargeted Join means "join the body this solid meets" - the panel's
+      // target row says exactly that ("Most recent body"). Resolve that body
+      // here so the join keeps its mode: without it the prism landed BESIDE the
+      // body ("the extrusion creates separate body instead of Join").
+      //
+      // Only a solid that meets nothing is the profile-merge form - several
+      // touching profiles becoming one body - which stays mode "new_body" with
+      // operation "join"; the multi-profile suites pin that.
+      if (mode == "join" && !target_body_id.has_value()) {
+        std::optional<std::string> resolved = find_touching_body_for_extrude(
+            *document_, extrude_parameters.value());
+        if (!resolved.has_value()) {
+          resolved = find_intersecting_body_for_extrude(
+              *document_, extrude_parameters.value());
+        }
+        extrude_parameters->target_body_id = resolved;
+      }
       const bool split_join_without_target =
-          mode == "join" && !target_body_id.has_value();
+          mode == "join" && !extrude_parameters->target_body_id.has_value();
       extrude_parameters->mode = split_join_without_target ? "new_body" : mode;
       if (extrude_parameters->operation == "new_body" &&
           mode != "new_body") {
         extrude_parameters->operation = mode;
       }
-      normalize_extrude_operation_mode(extrude_parameters.value());
+      normalize_extrude_operation_mode(extrude_parameters.value(),
+                                       !split_join_without_target);
     }
     normalize_extrude_parameters(*document_, extrude_parameters.value());
     extrude_parameter_groups.push_back(extrude_parameters.value());

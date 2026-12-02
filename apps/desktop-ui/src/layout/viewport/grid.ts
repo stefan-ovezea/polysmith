@@ -33,6 +33,18 @@ const GRID_STEPS_MM = [
 const GRID_MIN_HALF_LINE_COUNT = 80;
 const GRID_MAJOR_EVERY = 10;
 const GRID_CAMERA_SCALE = 40;
+// Lines one axis may draw. A view-derived grid needs a few hundred at most (the
+// spacing tracks the view height), so this never clips a real grid; it exists so
+// a degenerate projection can only cost a bounded frame, never an out-of-memory
+// crash. Reported: "RangeError: Invalid array length" from pushGridLine on every
+// rendered frame after a sketch plane was redefined onto a face that was nearly
+// edge-on to the camera.
+const GRID_MAX_LINES_PER_AXIS = 2000;
+// A ray this close to parallel with the plane hits it thousands of units away,
+// which is not a view of the plane at all. 1e-6 was far too tight: at 1e-5 the
+// projected span reached 1e8 mm, and at 0.1 mm spacing that is 1e9 line pairs.
+// Below this dot the local grid around the target is the honest answer.
+const GRID_MIN_PROJECTION_DOT = 0.05;
 // The grid shares the sketch plane exactly; layering against the sketch
 // entities and the body fills is done by renderOrder + depthTest:false, so
 // no geometric offset is needed.
@@ -77,9 +89,19 @@ export function buildDynamicGrid(
   const colors: number[] = [];
   const start = new THREE.Vector3();
   const end = new THREE.Vector3();
+  // Guard the step itself: a zero or non-finite spacing would make the loop
+  // below advance forever.
+  const step = Number.isFinite(spacing) && spacing > 0 ? spacing : 1;
 
-  for (let u = bounds.minU; u <= bounds.maxU + spacing * 0.5; u += spacing) {
-    const uColor = isGridMajorLine(u, spacing) ? majorColor : minorColor;
+  let lines = 0;
+  for (
+    let u = bounds.minU;
+    lines < GRID_MAX_LINES_PER_AXIS &&
+    Number.isFinite(u) &&
+    u <= bounds.maxU + step * 0.5;
+    u += step
+  ) {
+    const uColor = isGridMajorLine(u, step) ? majorColor : minorColor;
 
     start
       .copy(frame.origin)
@@ -90,10 +112,18 @@ export function buildDynamicGrid(
       .addScaledVector(frame.xAxis, u)
       .addScaledVector(frame.yAxis, bounds.maxV);
     pushGridLine(positions, colors, start, end, uColor);
+    lines += 1;
   }
 
-  for (let v = bounds.minV; v <= bounds.maxV + spacing * 0.5; v += spacing) {
-    const vColor = isGridMajorLine(v, spacing) ? majorColor : minorColor;
+  lines = 0;
+  for (
+    let v = bounds.minV;
+    lines < GRID_MAX_LINES_PER_AXIS &&
+    Number.isFinite(v) &&
+    v <= bounds.maxV + step * 0.5;
+    v += step
+  ) {
+    const vColor = isGridMajorLine(v, step) ? majorColor : minorColor;
 
     start
       .copy(frame.origin)
@@ -104,6 +134,7 @@ export function buildDynamicGrid(
       .addScaledVector(frame.xAxis, bounds.maxU)
       .addScaledVector(frame.yAxis, v);
     pushGridLine(positions, colors, start, end, vColor);
+    lines += 1;
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -427,7 +458,7 @@ export function getGridViewBounds(
   for (const [x, y] of corners) {
     const rayOrigin = new THREE.Vector3(x, y, -1).unproject(camera);
     const denominator = plane.normal.dot(rayDirection);
-    if (Math.abs(denominator) > 1e-6) {
+    if (Math.abs(denominator) > GRID_MIN_PROJECTION_DOT) {
       const t = -(rayOrigin.dot(plane.normal) + plane.constant) / denominator;
       const hit = rayOrigin.clone().addScaledVector(rayDirection, t);
       projectedCorners.push(projectPointToGridFrame(hit, frame));
@@ -442,6 +473,9 @@ export function getGridViewBounds(
   const maxU = Math.max(...projectedCorners.map((point) => point.u));
   const minV = Math.min(...projectedCorners.map((point) => point.v));
   const maxV = Math.max(...projectedCorners.map((point) => point.v));
+  if (![minU, maxU, minV, maxV].every((value) => Number.isFinite(value))) {
+    return fallbackGridBounds(fallbackCenter, spacing);
+  }
   const spanU = Math.max(maxU - minU, spacing);
   const spanV = Math.max(maxV - minV, spacing);
   const minPadding = spacing * GRID_MIN_HALF_LINE_COUNT;

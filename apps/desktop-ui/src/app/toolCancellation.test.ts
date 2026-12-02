@@ -97,7 +97,6 @@ function editSession(profileIds: string[]): ActiveExtrudeAction {
     initialParameters: null,
     initialTargetBodyId: null,
     profileCount: profileIds.length,
-    canCombineWithExistingBody: false,
     originalSnapshot: {
       depth: 20,
       mode: "new_body",

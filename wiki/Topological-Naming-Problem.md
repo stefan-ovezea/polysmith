@@ -126,6 +126,39 @@ parent silently no-op via the existing "missing input" fallbacks. This
 lets the user temporarily disable a feature without destroying
 topological continuity for everything downstream.
 
+### 6. Sketch Plane Face Fingerprint: Exact vs Near-Identical
+
+**Files:** `core/geometry/impl/face_provenance_resolvers.inc`,
+`core/geometry/impl/refresh_sketch_dependencies.inc`
+
+A sketch placed on a body face stores `<body>:face:<index>` plus a
+`face_fingerprint` (the face's plane origin and unit normal). The refresh walk
+scores every planar face of the body against the fingerprint (15 deg / 5 mm
+gates) and re-binds the index — but it now separates two cases:
+
+- **Exact** (normal agreement within 1e-4 rad, perpendicular offset within
+  1 µm): the candidate lies ON the recorded plane, so it is accepted silently
+  and the stored index is kept when it is still exact. Several faces can share
+  one plane — a STEP import writes each coplanar patch as its own `PLANE`
+  entity at the identical placement, and a boolean splits a face into coplanar
+  pieces — and a sketch depends on the PLANE, not on which of those faces it was
+  picked from.
+- **Near-identical**: the best match passes the loose gates but not the exact
+  ones, and a second candidate ties within 95 %. Only then is
+  `dependency_ambiguous` raised with "Sketch plane re-bound to a near-identical
+  face — verify the selection."
+
+Treating the exact case as ambiguous was a defect: every sketch on a body with
+coplanar faces carried a permanent blue badge, and redefining the plane could
+not clear it because the next refresh re-raised it. Precedent: 2026-12-02, an
+imported STEP body with three `PLANE` entities at one placement.
+
+`dependency_ambiguous` is deliberately separate from `dependency_broken`: the
+sketch is still on the right plane (it renders, extrudes, and can be edited),
+it just may have bound to a different-but-similar face. `redefine_sketch_plane`
+clears both pairs of flags; the following refresh re-raises them if the new
+binding is still genuinely fuzzy.
+
 ---
 
 ## Rules for New Features (the "Mantra")

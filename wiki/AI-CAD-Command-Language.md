@@ -595,12 +595,26 @@ Returns `document_exported` with `format: "iges"`.
 
 #### `convert_mesh_to_body`
 
-Converts a `mesh_import` body into a regular solid body alongside it (sew →
-make solid → heal → merge coplanar facets). Requires a watertight mesh;
-otherwise a structured error is returned. The converted solid is snapshotted
-at creation and is independent afterwards — the source mesh body can be
-deleted without losing it. The converted solid supports all regular body
-operations.
+Converts a `mesh_import` body into a regular solid body alongside it. Two tiers,
+cheapest first:
+
+1. **Faceted** (always tried; the Fusion "faceted" mode): the mesh's own topology
+   becomes the B-rep — one shared edge per undirected mesh edge, one planar face
+   per triangle, one shell/solid per connected component. Linear in the triangle
+   count: a 36 960-triangle part becomes one valid solid in about 4 s. Under
+   10 000 faces the coplanar facets are then merged, which is what turns a box's
+   12 triangles into 6 real faces; above that the body stays faceted, which is
+   still a body. Above 4 000 faces the viewport reports the 800 largest as pick
+   targets, so a sketch can be placed on the flat regions of a converted part.
+2. **Sewn** (fallback): the OCCT face soup is sewn, for a mesh whose topology
+   cannot close (an open or non-manifold STL).
+
+A structured error is returned only when neither tier produces a solid. The
+converted solid is snapshotted at creation and is independent afterwards — the
+source mesh body can be deleted without losing it — and it supports all regular
+body operations: booleans, fillet targets, measure, sections, projections,
+export and CAM.
+
 
 Payload:
 

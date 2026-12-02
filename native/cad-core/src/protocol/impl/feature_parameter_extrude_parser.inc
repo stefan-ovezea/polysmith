@@ -1,8 +1,22 @@
+// `require_identity` is the create form: the payload must name the sketch, the
+// profile, the plane and the profile kind. The patch form starts from `params`
+// and overwrites only what the payload carries - the extrude panel's advanced
+// block sends just the fields it changed, and demanding the rest rejected the
+// whole command ("Missing field: sketch_feature_id"), which is why Extent,
+// Taper and Thin looked unimplemented.
 polysmith::core::ExtrudeFeatureParameters
-parse_extrude_parameters_from_payload(const json& payload) {
-  polysmith::core::ExtrudeFeatureParameters params{};
-  params.sketch_feature_id = read_string(payload, "sketch_feature_id");
-  params.profile_id = read_string(payload, "profile_id");
+parse_extrude_parameters_from_payload(const json& payload,
+                                      polysmith::core::ExtrudeFeatureParameters params,
+                                      bool require_identity) {
+  auto read_identity = [&](const char* key, std::string& out) {
+    if (require_identity) {
+      out = read_string(payload, key);
+    } else {
+      out = read_optional_string_value(payload, key, out);
+    }
+  };
+  read_identity("sketch_feature_id", params.sketch_feature_id);
+  read_identity("profile_id", params.profile_id);
   if (payload.contains("profile_ids") && payload.at("profile_ids").is_array()) {
     for (const auto& id_value : payload.at("profile_ids")) {
       params.profile_ids.push_back(id_value.get<std::string>());
@@ -16,7 +30,7 @@ parse_extrude_parameters_from_payload(const json& payload) {
       params.open_entity_ids.push_back(id_value.get<std::string>());
     }
   }
-  params.plane_id = read_string(payload, "plane_id");
+  read_identity("plane_id", params.plane_id);
   if (payload.contains("plane_frame") && !payload.at("plane_frame").is_null()) {
     params.plane_frame = plane_frame_from_payload(payload.at("plane_frame"));
   }
@@ -67,12 +81,20 @@ parse_extrude_parameters_from_payload(const json& payload) {
       params.sketch_circles.push_back(std::move(circ));
     }
   }
-  params.profile_kind = read_string(payload, "profile_kind");
-  params.start_x = read_number(payload, "start_x");
-  params.start_y = read_number(payload, "start_y");
-  params.width = read_number(payload, "width");
-  params.height = read_number(payload, "height");
-  params.radius = read_number(payload, "radius");
+  read_identity("profile_kind", params.profile_kind);
+  // Same rule for the scalars: a patch may omit any of them.
+  auto read_scalar = [&](const char* key, double& out) {
+    if (require_identity) {
+      out = read_number(payload, key);
+    } else {
+      out = read_optional_number(payload, key, out);
+    }
+  };
+  read_scalar("start_x", params.start_x);
+  read_scalar("start_y", params.start_y);
+  read_scalar("width", params.width);
+  read_scalar("height", params.height);
+  read_scalar("radius", params.radius);
   if (payload.contains("profile_points") && payload.at("profile_points").is_array()) {
     for (const auto& point_payload : payload.at("profile_points")) {
       params.profile_points.push_back(polysmith::core::SketchProfilePoint{
@@ -219,7 +241,7 @@ parse_extrude_parameters_from_payload(const json& payload) {
       params.inner_loop_edges.push_back(parse_boundary_edges(loop_payload));
     }
   }
-  params.depth = read_number(payload, "depth");
+  read_scalar("depth", params.depth);
   params.extent_mode =
       read_optional_string_value(payload, "extent_mode", params.extent_mode);
   params.side1.distance = std::abs(params.depth);
@@ -254,4 +276,20 @@ parse_extrude_parameters_from_payload(const json& payload) {
     params.target_body_id = payload.at("target_body_id").get<std::string>();
   }
   return params;
+}
+
+// Create form: the payload must carry the identity fields.
+polysmith::core::ExtrudeFeatureParameters
+parse_extrude_parameters_from_payload(const json& payload) {
+  return parse_extrude_parameters_from_payload(
+      payload, polysmith::core::ExtrudeFeatureParameters{},
+      /*require_identity=*/true);
+}
+
+// Patch form: absent fields keep their value in `base`.
+polysmith::core::ExtrudeFeatureParameters
+parse_extrude_parameters_from_payload(
+    const json& payload, polysmith::core::ExtrudeFeatureParameters base) {
+  return parse_extrude_parameters_from_payload(
+      payload, std::move(base), /*require_identity=*/false);
 }

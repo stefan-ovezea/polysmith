@@ -340,14 +340,16 @@ function afterNextPaint(): Promise<void> {
 async function runBusyOperation<T>(
   operation: {
     kind: BusyOperationKind;
-    filePath: string;
+    // Omitted for work with no file behind it (a mesh conversion); the
+    // overlay then shows the kind's label alone.
+    filePath?: string;
     sources?: string[];
   },
   run: () => Promise<T>,
 ): Promise<T> {
   useCadCoreStore.getState().beginBusyOperation({
     kind: operation.kind,
-    fileName: fileNameFromPath(operation.filePath),
+    fileName: operation.filePath ? fileNameFromPath(operation.filePath) : undefined,
     sources: operation.sources,
   });
   try {
@@ -526,9 +528,39 @@ export function useCadCore() {
         makePcbRemoveLayerCommand(featureId),
       );
     },
+    // Converting a mesh is the one mesh operation that can run for tens of
+    // seconds: sewer + MakeSolid + ShapeFix_Solid + UnifySameDomain, measured
+    // at 5.5 s for a single 10 480-triangle STL and far longer on a dense one.
+    // It used to be fire-and-forget, so the window looked hung for the whole
+    // time and the core's own narration never reached the overlay. Awaiting the
+    // reply also lets a REFUSAL (a mesh too faceted to become an editable body,
+    // see kMaxConvertedFaceCount in the core) throw instead of being reported
+    // as a successful conversion.
     convertMeshToBody: async (bodyId: string) => {
-      await sendAndRefreshSessionViewport(
-        makeConvertMeshToBodyCommand(bodyId),
+      await runBusyOperation(
+        { kind: "convert_mesh", sources: ["mesh_import"] },
+        async () => {
+          const response = await sendCoreCommandAwaited(
+            makeConvertMeshToBodyCommand(bodyId) as CoreCommand & {
+              id: string;
+            },
+          );
+          // An error event arrives on the same id as a normal reply; the store
+          // has already toasted it, this only stops the caller from claiming
+          // success.
+          if (response["type"] === "error") {
+            const payload = response["payload"] as
+              | { message?: string }
+              | undefined;
+            throw new Error(
+              payload?.message ?? "The mesh could not be converted to a body",
+            );
+          }
+          await sendCoreCommand(makeGetSessionStateCommand());
+          await sendCoreCommandAwaited(
+            makeGetViewportStateCommand() as CoreCommand & { id: string },
+          );
+        },
       );
     },
     detachBodyProjections: async (bodyId: string) => {

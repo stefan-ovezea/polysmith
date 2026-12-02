@@ -10,7 +10,7 @@ import type {
 } from "../types";
 import type { DocumentState, ViewportState } from "../types/ipc";
 import type { ActiveExtrudeAction } from "./appState";
-import { activeExtrudeAdvancedParameters } from "./extrudeCreationState";
+import { activeExtrudeAdvancedParameters, booleanTargetBodies } from "./extrudeCreationState";
 import type { ExtrudeUpdateCallbacks } from "./extrudeUpdateCallbacks";
 
 type AsyncVoid = () => Promise<void>;
@@ -116,8 +116,8 @@ export function ActiveExtrudePreview({
       initialMode={extrudeAction.initialMode}
       initialParameters={extrudeAction.initialParameters}
       selectedProfileCount={displayProfileCount}
-      canCombineWithExistingBody={extrudeAction.canCombineWithExistingBody}
-      availableTargetBodies={availableTargetBodiesFor(
+      availableTargetBodies={booleanTargetBodies(
+        document,
         viewport,
         activeExtrudeFeatureIds,
       )}
@@ -248,15 +248,6 @@ function activeExtrudeFeatureIdsFor(extrudeAction: ActiveExtrudeAction) {
   return extrudeAction.featureIds.length > 0
     ? extrudeAction.featureIds
     : [extrudeAction.featureId!];
-}
-
-function availableTargetBodiesFor(
-  viewport: ViewportState | null,
-  activeExtrudeFeatureIds: readonly string[],
-) {
-  return (viewport?.bodies ?? []).filter(
-    (body) => !activeExtrudeFeatureIds.includes(body.id),
-  );
 }
 
 function findFeature(

@@ -11,7 +11,6 @@ import { awaitDocumentChange, useCadCoreStore } from "../state";
 import { reportUiError } from "../lib/uiErrorReporting";
 import {
   activeExtrudeActionFromCreatedFeature,
-  canCombineExtrudeWithExistingBody,
   type ActiveExtrudeAction,
 } from "./appState";
 import { isToolStartBlocked, type AppToolState } from "./actionAvailability";
@@ -114,7 +113,6 @@ export function useExtrudeFeatureActions({
 
     setExtrudeAction(
       pendingExtrudeActionFromSelection({
-        document,
         selectedSketchProfileIds,
         selectedExtrudableFaceId,
         selectedSketchEntityIds,
@@ -144,7 +142,6 @@ export function useExtrudeFeatureActions({
     mode: ExtrudeMode | null,
     targetBodyId: string | null,
     parameters: ExtrudeAdvancedParameters | null = null,
-    canCombineWithExistingBodyOverride: boolean | null = null,
   ) {
     if (profileIds.length === 0 || extrudeCreateInFlightRef.current) {
       return;
@@ -171,9 +168,6 @@ export function useExtrudeFeatureActions({
             depth,
             mode,
             targetBodyId,
-            canCombineWithExistingBody:
-              canCombineWithExistingBodyOverride ??
-              canCombineExtrudeWithExistingBody(document),
           }),
         );
       } catch (error) {
@@ -240,7 +234,6 @@ export function useExtrudeFeatureActions({
       mode,
       targetBodyId,
       parameters,
-      action.canCombineWithExistingBody,
     );
     return true;
   }
@@ -272,8 +265,6 @@ export function useExtrudeFeatureActions({
             mode,
             targetBodyId,
             profileCount: 1,
-            canCombineWithExistingBody:
-              canCombineExtrudeWithExistingBody(document),
           }),
         );
       } catch (error) {
@@ -311,8 +302,6 @@ export function useExtrudeFeatureActions({
             mode,
             targetBodyId,
             profileCount: entityIds.length,
-            canCombineWithExistingBody:
-              canCombineExtrudeWithExistingBody(document),
           }),
         );
       } catch (error) {

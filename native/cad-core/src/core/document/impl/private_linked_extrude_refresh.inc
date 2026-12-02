@@ -37,7 +37,23 @@ void refresh_linked_extrude_features(DocumentState &document,
       source_profiles.push_back(*profile);
     }
     if (source_profiles.empty()) {
-      mark_source_profile_warning(feature);
+      // An extrude the user emptied on purpose has no source profile at all; the
+      // generic message below ("no longer exists ... edit the source sketch")
+      // sent them looking for a sketch problem that is not there. Say what
+      // actually happened.
+      const bool emptied_on_purpose =
+          feature.extrude_parameters->profile_ids.empty() &&
+          feature.extrude_parameters->profile_id.empty();
+      if (emptied_on_purpose) {
+        feature.status = "warning";
+        feature.parameters_summary = "No surfaces selected";
+        feature.dependency_broken = true;
+        feature.dependency_warning =
+            "No surfaces are selected for this extrude, so it builds nothing. "
+            "Pick surfaces, or delete the feature.";
+      } else {
+        mark_source_profile_warning(feature);
+      }
       continue;
     }
 

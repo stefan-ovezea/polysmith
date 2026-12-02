@@ -4,6 +4,7 @@ import { ExtrudePreviewPanel } from "../layout";
 import type { ExtrudeAdvancedParameters, ExtrudeMode } from "../types";
 import type { DocumentState, ViewportState } from "../types/ipc";
 import type { ActiveExtrudeAction } from "./appState";
+import { booleanTargetBodies } from "./extrudeCreationState";
 import type { DefaultExtrudeSettings } from "./extrudeDefaults";
 
 type AnyAsync = () => Promise<unknown>;
@@ -68,8 +69,7 @@ export function PendingExtrudePreview({
       initialMode={extrudeAction.initialMode}
       initialParameters={extrudeAction.initialParameters}
       selectedProfileCount={extrudeAction.profileCount}
-      canCombineWithExistingBody={extrudeAction.canCombineWithExistingBody}
-      availableTargetBodies={viewport?.bodies ?? []}
+      availableTargetBodies={booleanTargetBodies(document, viewport)}
       selectedFaceTargetId={document?.selected_face_id ?? null}
       initialTargetBodyId={extrudeAction.initialTargetBodyId}
       disabled={disabled}

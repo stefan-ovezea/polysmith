@@ -256,14 +256,15 @@
     }
     if (feature.kind == "mesh_import" &&
         feature.mesh_import_parameters.has_value()) {
-      // Re-read the STL from disk on every compile — the document
-      // stores only the path. A missing file yields a null shape and
-      // the body silently drops out (the dependency walker surfaces a
-      // timeline warning). The `continue` keeps the triangle compound
-      // away from the generic compound-fuse path below, which would
-      // try to fuse thousands of facets into one solid.
-      const TopoDS_Shape shape =
-          build_mesh_import_shape(feature.mesh_import_parameters.value());
+      // The document stores only the path, so the file is read here — through
+      // the per-feature cache, which stats the file and re-reads only when its
+      // size or write time changed. A missing file still yields a null shape
+      // and the body drops out (the dependency walker surfaces a timeline
+      // warning). The `continue` keeps the triangle compound away from the
+      // generic compound-fuse path below, which would try to fuse thousands of
+      // facets into one solid.
+      const TopoDS_Shape shape = build_mesh_import_shape(
+          feature.id, feature.mesh_import_parameters.value());
       if (shape.IsNull()) {
         result.consumed_feature_ids.insert(feature.id);
         continue;
@@ -281,8 +282,23 @@
       // standalone body copy), so the solid is independent of the
       // source mesh body — the user can delete the mesh body without
       // losing the converted solid.
-      const TopoDS_Shape converted = deserialize_shape_snapshot(
-          feature.mesh_to_body_parameters->serialized_shape);
+      //
+      // The snapshot is a compressed B-rep, and parsing it is not cheap on a
+      // body that was converted before the face cap existed (36.95 MB of
+      // ASCII on projects/test.polysmith). Keep the live handle for the
+      // session, exactly as step_import does; `clear_imported_shapes` drops it
+      // on document create/load, so a restored feature id cannot be served a
+      // stale shape.
+      TopoDS_Shape converted;
+      if (const TopoDS_Shape* cached = find_imported_shape(feature.id)) {
+        converted = *cached;
+      } else {
+        converted = deserialize_shape_snapshot(
+            feature.mesh_to_body_parameters->serialized_shape);
+        if (!converted.IsNull()) {
+          store_imported_shape(feature.id, converted);
+        }
+      }
       if (converted.IsNull()) {
         result.consumed_feature_ids.insert(feature.id);
         continue;

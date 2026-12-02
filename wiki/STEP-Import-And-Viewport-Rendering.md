@@ -107,9 +107,11 @@ both flat — theirs is simply lighter because it renders black bodies grey.
    `MeshStandardMaterial` for every body. This is the last structural
    difference in their rendering.
 3. **Project file size.** 99.5 % of a saved project is the ASCII B-rep
-   snapshot (34.6 MB for this board). zlib is already vendored: compressing
-   the snapshot on save should give single-digit MB with no behaviour change.
-   Deferred until the document format is final.
+   snapshot (34.6 MB for this board). **Done 2026-11-26:** snapshots are stored
+   in the `PSBR1:` deflate+base64 container (`core/geometry/shape_snapshot.h`),
+   35.2 MB → 14.6 MB stored on the converted-mesh case (deflate alone gives
+   10.98 MB; base64 is required because a JSON string has to be UTF-8). Files
+   written before the container still load — plain ASCII passes through.
 4. **Storing the original file.** Keep the B-rep snapshot as the geometry of
    record (instant reload, immune to the STEP being moved or re-exported) and
    additionally keep the original STEP for provenance. Do not swap the

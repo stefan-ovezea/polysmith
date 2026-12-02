@@ -489,6 +489,23 @@ bool test_depth_update_tolerates_an_emptied_extrude() {
               "after deselect: the feature is emptied on purpose")) {
     return false;
   }
+  // An emptied extrude builds nothing, so it must SAY so - an emptied CUT puts
+  // the material back, and the timeline showed no warning at all.
+  if (!expect(emptied->status == "warning" &&
+                  !emptied->dependency_warning.empty(),
+              "after deselect: the emptied extrude carries a warning")) {
+    std::cerr << "  status=" << emptied->status
+              << " warning=" << emptied->dependency_warning << "\n";
+    return false;
+  }
+  // ...and re-selecting surfaces clears it again.
+  document = manager.update_extrude_profiles(extrude_id, profiles);
+  const FeatureEntry* rearmed = find_feature_of_kind(document, "extrude");
+  if (!expect(rearmed != nullptr && rearmed->status == "healthy" &&
+                  rearmed->dependency_warning.empty(),
+              "re-select: the warning is cleared")) {
+    return false;
+  }
 
   // The regression: this threw "OCCT failed to create an extruded shape".
   try {
@@ -513,6 +530,142 @@ bool test_depth_update_tolerates_an_emptied_extrude() {
                 "re-selecting the profile brings the body back");
 }
 
+// Reported: "the extrusion creates separate body instead of Join", with the
+// saved feature carrying mode = "new_body" while operation = "join".
+//
+// A Join with no explicit target means "the most recent body" - the body
+// compiler falls back to it (see compile_bodies_feature_insert), and the panel's
+// target row says exactly that. The create path downgraded every targetless
+// join to `new_body`, so the joined prism landed BESIDE the body instead of in
+// it. Only a MULTI-group extrude may do that, to keep unrelated prisms apart.
+bool test_join_without_a_target_joins_the_existing_body() {
+  DocumentManager manager;
+  manager.create_document();
+  manager.start_sketch_on_plane("ref-plane-xy");
+  manager.add_sketch_rectangle(0.0, 0.0, 40.0, 40.0);
+  DocumentState document = manager.finish_sketch();
+  document = manager.extrude_profiles(profile_ids_of(document), 5.0, "new_body");
+  const std::string base_body_id = document.feature_history.back().id;
+
+  manager.start_sketch_on_plane("ref-plane-xy");
+  manager.add_sketch_rectangle(10.0, 10.0, 30.0, 30.0);
+  document = manager.finish_sketch();
+  const std::vector<std::string> profiles = profile_ids_of(document);
+  if (!expect(profiles.size() == 1, "join-no-target: one profile")) {
+    return false;
+  }
+  document = manager.extrude_profiles(profiles, 5.0, "join");
+
+  const FeatureEntry* join = nullptr;
+  for (const auto& feature : document.feature_history) {
+    if (feature.kind == "extrude") {
+      join = &feature;
+    }
+  }
+  if (!expect(join != nullptr && join->extrude_parameters.has_value(),
+              "join-no-target: extrude feature present")) {
+    return false;
+  }
+  if (!expect(join->extrude_parameters->mode == "join" &&
+                  join->extrude_parameters->operation == "join",
+              "join-no-target: mode and operation both stay join")) {
+    std::cerr << "  mode=" << join->extrude_parameters->mode
+              << " operation=" << join->extrude_parameters->operation << "\n";
+    return false;
+  }
+
+  const polysmith::core::CompiledBodies compiled =
+      compile_bodies(document, false);
+  if (!expect(compiled.bodies.size() == 1,
+              "join-no-target: the result is one body, not two")) {
+    std::cerr << "  bodies=" << compiled.bodies.size() << "\n";
+    return false;
+  }
+  return expect(compiled.bodies.front().id == base_body_id,
+                "join-no-target: the surviving body is the one joined into");
+}
+
+// The Extent dropdown (one side / symmetric / two sides) has to reach the core
+// and change the body. It did not: the panel's advanced block sends only the
+// fields it changed, and `update_extrude_parameters` rejected the whole command
+// for the missing identity fields ("Missing field: sketch_feature_id"), so every
+// extent other than "one side" rebuilt nothing. This pins the geometry side -
+// symmetric straddles the sketch plane, two-sided keeps its own distances - so
+// the behaviour cannot regress silently again.
+bool test_extent_modes_build_both_sides() {
+  DocumentManager manager;
+  manager.create_document();
+  manager.start_sketch_on_plane("ref-plane-xy");
+  manager.add_sketch_rectangle(0.0, 0.0, 40.0, 20.0);
+  DocumentState document = manager.finish_sketch();
+  document = manager.extrude_profiles(profile_ids_of(document), 10.0, "new_body");
+  const std::string extrude_id = document.feature_history.back().id;
+
+  const auto z_range = [](const DocumentState& state) {
+    const auto compiled = compile_bodies(state, false);
+    Bnd_Box box;
+    for (const auto& body : compiled.bodies) {
+      BRepBndLib::Add(body.shape, box);
+    }
+    return std::pair<double, double>{box.CornerMin().Z(), box.CornerMax().Z()};
+  };
+
+  const auto base = document.feature_history.back().extrude_parameters.value();
+
+  auto symmetric = base;
+  symmetric.extent_mode = "symmetric";
+  symmetric.side1.distance = 20.0;
+  symmetric.side2 = base.side1;
+  symmetric.side2->distance = 20.0;
+  symmetric.depth = 20.0;
+  document = manager.update_extrude_parameters(extrude_id, symmetric);
+  auto range = z_range(document);
+  if (!expect(std::abs(range.first + 10.0) < 1e-4 &&
+                  std::abs(range.second - 10.0) < 1e-4,
+              "extent: symmetric straddles the sketch plane")) {
+    std::cerr << "  z=" << range.first << ".." << range.second << "\n";
+    return false;
+  }
+
+  // Editing the depth must NOT change the extent. `update_extrude_depth` used to
+  // force "one_side" and drop side2, so a symmetric or two-sided extrude quietly
+  // became one sided the moment its value was edited during a preview.
+  document = manager.update_extrude_depth(extrude_id, 30.0);
+  range = z_range(document);
+  const auto extent_after_depth = [&]() {
+    for (const auto& feature : document.feature_history) {
+      if (feature.id == extrude_id && feature.extrude_parameters.has_value()) {
+        return feature.extrude_parameters->extent_mode;
+      }
+    }
+    return std::string{"<missing>"};
+  }();
+  if (!expect(extent_after_depth == "symmetric" &&
+                  std::abs(range.first + 15.0) < 1e-4 &&
+                  std::abs(range.second - 15.0) < 1e-4,
+              "extent: a depth edit keeps symmetric")) {
+    std::cerr << "  extent=" << extent_after_depth << " z=" << range.first << ".."
+              << range.second << "\n";
+    return false;
+  }
+
+  auto two_sides = base;
+  two_sides.extent_mode = "two_sides";
+  two_sides.side1.distance = 20.0;
+  two_sides.side2 = base.side1;
+  two_sides.side2->distance = 5.0;
+  two_sides.depth = 20.0;
+  document = manager.update_extrude_parameters(extrude_id, two_sides);
+  range = z_range(document);
+  if (!expect(std::abs(range.first + 5.0) < 1e-4 &&
+                  std::abs(range.second - 20.0) < 1e-4,
+              "extent: two sides keep their own distances")) {
+    std::cerr << "  z=" << range.first << ".." << range.second << "\n";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -522,6 +675,8 @@ int main() {
   if (!test_rebinding_profiles_heals_a_broken_extrude()) return 1;
   if (!test_an_outline_crossing_circle_keeps_the_extrude_body()) return 1;
   if (!test_depth_update_tolerates_an_emptied_extrude()) return 1;
+  if (!test_join_without_a_target_joins_the_existing_body()) return 1;
+  if (!test_extent_modes_build_both_sides()) return 1;
   std::cout << "extrude_refresh_test passed\n";
   return 0;
 }

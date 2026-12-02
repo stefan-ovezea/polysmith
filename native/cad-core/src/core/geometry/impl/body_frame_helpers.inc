@@ -57,7 +57,13 @@ TopoDS_Shape deserialize_shape_snapshot(const std::string& serialized_shape) {
   if (serialized_shape.empty()) {
     return TopoDS_Shape{};
   }
-  std::istringstream stream(serialized_shape);
+  // Stored snapshots are the "PSBR1:" zlib+base64 container; files written
+  // before it hold the raw BRepTools text, which passes through unchanged.
+  const std::string text = shape_snapshot_text(serialized_shape);
+  if (text.empty()) {
+    return TopoDS_Shape{};
+  }
+  std::istringstream stream(text);
   BRep_Builder builder;
   TopoDS_Shape shape;
   try {

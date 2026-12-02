@@ -55,6 +55,7 @@ export type BusyOperationKind =
   | "import_stl"
   | "import_dxf"
   | "import_pcb"
+  | "convert_mesh"
   | "load_document";
 
 export interface BusyOperation {
@@ -436,7 +437,12 @@ export const useCadCoreStore = create<CadCoreStoreState>((set) => ({
         // changed, so merge it with the cache into a complete snapshot before
         // anything downstream sees it.
         const mergedViewport = mergeViewportMeshes(viewport);
-        nextState.viewport = mergedViewport;
+        // Null: a scene-unchanged delta with no base to merge into. Keep the
+        // viewport we hold rather than adopting the empty one; the next fetch
+        // is a full snapshot.
+        if (mergedViewport) {
+          nextState.viewport = mergedViewport;
+        }
         // Atomic commit pairing: merge the document we held for this id into
         // this same set(), so the document and its geometry land together.
         if (atomicId !== null) {
@@ -527,12 +533,24 @@ export const useCadCoreStore = create<CadCoreStoreState>((set) => ({
     }),
 }));
 
-function getStatusFromMessage(
+// Pure so the rule can be tested without a core process.
+export function getStatusFromMessage(
   message: CoreMessage,
   prevStatus: CadCoreStoreState["status"],
 ): CadCoreStoreState["status"] {
   if (message.type === "error") {
-    return "error";
+    // A command that FAILED is not a broken connection. The core answered, and
+    // it goes on serving every other command, so this must not move the status
+    // off "connected": the ribbon reads `disabled={status !== "connected"}`, so
+    // one refused command (a mesh too faceted to convert, a bad fillet radius)
+    // greyed out the whole toolbar and NOTHING reset it — a handler that
+    // throws before sending its follow-up commands never produces the event
+    // that would have restored the status. The failure is still surfaced: the
+    // error event is toasted below and written to the Logs panel.
+    //
+    // Genuine connection failures do not come through here: `onCadCoreError`
+    // and `reportCoreError` call setStatus("error") directly.
+    return prevStatus;
   }
   if (
     message.type === "hello" ||

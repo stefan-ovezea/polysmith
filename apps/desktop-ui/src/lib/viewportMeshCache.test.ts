@@ -27,6 +27,12 @@ function viewport(overrides: Partial<ViewportState>): ViewportState {
   return { meshes: [], ...overrides } as ViewportState;
 }
 
+// The scene arrays are only counted in these tests, so a minimal stand-in is
+// enough; the real element types would add noise.
+function scenePayload(overrides: Record<string, unknown>): ViewportState {
+  return { meshes: [], ...overrides } as unknown as ViewportState;
+}
+
 describe("viewport mesh cache", () => {
   beforeEach(() => resetViewportMeshCache());
 
@@ -34,6 +40,66 @@ describe("viewport mesh cache", () => {
     mergeViewportMeshes(viewport({ meshes: [mesh("a"), mesh("b")] }));
     expect(Object.keys(knownMeshRevisions())).toEqual([]);
     expect(knownMeshRevisions()).toEqual({});
+  });
+
+  it("never adopts a scene-unchanged reply as a full snapshot", () => {
+    // Reported: after arming a sketch tool, every sketch entity and body
+    // vanished; switching back to the select tool brought them back. Arming a
+    // tool does not bump the viewport revision, so the core answers
+    // `scene_unchanged: true` with EMPTY arrays (it omits the face table and the
+    // overlay). If such a reply is taken as a full snapshot the scene becomes
+    // empty - and because it carries the same revision, every later request is
+    // answered the same way.
+    const full = mergeViewportMeshes(
+      scenePayload({
+        meshes: [mesh("a")],
+        mesh_revisions: { a: "1" },
+        sketch_lines: [{ line_id: "line-1" }],
+        solid_faces: [{ face_id: "a:face:0" }],
+      }),
+    );
+    expect(full?.sketch_lines).toHaveLength(1);
+
+    // No beginViewportRequest(): the request flag still carries the previous
+    // value, exactly the state a mis-timed call leaves behind.
+    const merged = mergeViewportMeshes(
+      scenePayload({
+        meshes: [],
+        mesh_revisions: { a: "1" },
+        scene_unchanged: true,
+        sketch_lines: [],
+        solid_faces: [],
+      }),
+    );
+
+    expect(merged?.sketch_lines).toHaveLength(1);
+    expect(merged?.solid_faces).toHaveLength(1);
+    expect(merged?.meshes.map((m) => m.primitive_id)).toEqual(["a"]);
+  });
+
+  it("ignores a scene-unchanged reply it has no base for, and recovers", () => {
+    resetViewportMeshCache();
+    const merged = mergeViewportMeshes(
+      scenePayload({
+        meshes: [],
+        mesh_revisions: { a: "1" },
+        scene_unchanged: true,
+        sketch_lines: [],
+      }),
+    );
+    expect(merged).toBeNull();
+
+    // With no base held, the next request must be a full one - not a second
+    // delta that would leave the scene empty forever.
+    expect(knownMeshRevisions()).toEqual({});
+    const recovered = mergeViewportMeshes(
+      scenePayload({
+        meshes: [mesh("a")],
+        mesh_revisions: { a: "1" },
+        sketch_lines: [{ line_id: "line-1" }],
+      }),
+    );
+    expect(recovered?.sketch_lines).toHaveLength(1);
   });
 
   it("merges a delta into what the client already holds", () => {

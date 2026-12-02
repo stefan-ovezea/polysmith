@@ -22,6 +22,8 @@
 #include "core/export/export.h"
 #include "core/geometry/refresh_dependents.h"
 #include "core/geometry/import_runtime.h"
+#include "core/geometry/mesh_import_helpers.h"
+#include "core/geometry/shape_snapshot.h"
 #include "core/plugin/plugin_feature.h"
 #include "core/primitive/box_feature.h"
 #include "core/primitive/cylinder_feature.h"
@@ -47,6 +49,7 @@ DocumentState DocumentManager::create_document() {
     drawing_runtime::clear(document_->id);
   }
   clear_imported_shapes();
+  clear_mesh_import_shape_cache();
 
   DocumentState document{
       .id = "doc-" + std::to_string(next_document_id_++),
@@ -1281,10 +1284,35 @@ DocumentState DocumentManager::load_document_from_path(
                        }),
         loaded.selected_sketch_profile_ids.end());
   }
+  // B-rep snapshots written before the compressed container hold raw BRepTools
+  // ASCII, which is 96.7 % of a converted-mesh project (35.2 MB of
+  // projects/test.polysmith's 36.4 MB) and is copied into every undo state.
+  // Upgrading them here means this session pays the smaller form and the next
+  // save writes it. Lossless: the container is deflate of the same text, and
+  // anything already in it is left alone.
+  for (auto& feature : loaded.feature_history) {
+    if (feature.mesh_to_body_parameters.has_value()) {
+      auto& snapshot = feature.mesh_to_body_parameters->serialized_shape;
+      snapshot = shape_snapshot_upgrade(snapshot);
+    }
+    if (feature.step_import_parameters.has_value()) {
+      auto& snapshot = feature.step_import_parameters->serialized_shape;
+      snapshot = shape_snapshot_upgrade(snapshot);
+    }
+    if (feature.iges_import_parameters.has_value()) {
+      auto& snapshot = feature.iges_import_parameters->serialized_shape;
+      snapshot = shape_snapshot_upgrade(snapshot);
+    }
+    if (feature.body_copy_parameters.has_value()) {
+      auto& snapshot = feature.body_copy_parameters->serialized_shape;
+      snapshot = shape_snapshot_upgrade(snapshot);
+    }
+  }
   document_ = loaded;
   undo_stack_.clear();
   redo_stack_.clear();
   clear_imported_shapes();
+  clear_mesh_import_shape_cache();
   if (document_count_ == 0) {
     document_count_ = 1;
   }

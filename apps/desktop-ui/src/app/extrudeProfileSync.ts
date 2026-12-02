@@ -97,6 +97,16 @@ function syncPendingFaceExtrude(
   if (extrudeAction.phase !== "pending" || !context.selectedExtrudableFaceId) {
     return;
   }
+  // Switching to the face input must happen ONCE per emptied selection, not on
+  // every pass: this branch re-created the extrude from the still-selected face
+  // while the panel read "0 surfaces selected", which put a fresh body on screen
+  // and kept issuing commands ("I deselected the extruded surface and the
+  // corresponding body showed up ... the preview is still sending empty
+  // requests"). The active branch already de-dupes the same way.
+  if (context.lastExtrudeProfileUpdateRef.current === "") {
+    return;
+  }
+  context.lastExtrudeProfileUpdateRef.current = "";
   const defaultSettings = context.getDefaultExtrudeSettings(
     [],
     context.selectedExtrudableFaceId,

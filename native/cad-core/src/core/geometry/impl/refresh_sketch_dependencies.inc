@@ -39,7 +39,8 @@
           }
           if (target_shape != nullptr) {
             const FaceProvenanceResolution resolved =
-                resolve_face_fingerprint(fingerprint, *target_shape);
+                resolve_face_fingerprint(fingerprint, *target_shape,
+                                         face_target->face_index);
             if (resolved.missing) {
               feature.dependency_broken = true;
               feature.dependency_warning =

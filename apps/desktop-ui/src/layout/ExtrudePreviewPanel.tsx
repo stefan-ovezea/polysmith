@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox, Dropdown, ScrollArea } from "@/lib";
+import { extrudeOperationAvailability, initialSideDistance } from "@/app/extrudeCreationState";
 import type {
   ExtrudeAdvancedParameters,
   ExtrudeExtentMode,
@@ -24,7 +25,6 @@ interface ExtrudePreviewPanelProps {
   initialMode: ExtrudeMode;
   initialParameters?: ExtrudeFeatureParameters | null;
   selectedProfileCount?: number;
-  canCombineWithExistingBody: boolean;
   availableTargetBodies: ExtrudeTargetBodyOption[];
   selectedFaceTargetId?: string | null;
   initialTargetBodyId: string | null;
@@ -63,9 +63,18 @@ function advancedFromInitial(
   depth: number,
   params: ExtrudeFeatureParameters | null | undefined,
 ): ExtrudeAdvancedParameters {
+  const extentMode = params?.extent_mode ?? "one_side";
+  const side1 = params?.side1 ?? defaultSide(depth);
   return {
-    extent_mode: params?.extent_mode ?? "one_side",
-    side1: params?.side1 ?? defaultSide(depth),
+    extent_mode: extentMode,
+    // Show the signed distance the user typed. The core keeps the direction in
+    // `depth` and the magnitude in `side1.distance`, so without this a cut
+    // entered as -3 reopened as 3 ("the panel does not keep the sign") even
+    // though the feature was correct.
+    side1: {
+      ...side1,
+      distance: initialSideDistance(side1.distance, depth, extentMode),
+    },
     side2: params?.side2 ?? null,
     thin: params?.thin ?? {
       enabled: false,
@@ -83,7 +92,6 @@ export function ExtrudePreviewPanel({
   initialMode,
   initialParameters = null,
   selectedProfileCount = 1,
-  canCombineWithExistingBody,
   availableTargetBodies,
   selectedFaceTargetId = null,
   initialTargetBodyId,
@@ -246,23 +254,25 @@ export function ExtrudePreviewPanel({
       distance: advanced.side1.distance,
     } satisfies ExtrudeSideParameters);
   const activeMode = advanced.operation;
-  const canJoinSelectedProfiles = selectedProfileCount > 1;
+  // Availability comes from the bodies that can actually take a boolean, i.e.
+  // the same list the target dropdown offers - not from a kind allow-list of
+  // features in the history, which left every body that came from STEP import,
+  // Convert Mesh, revolve, loft or sweep without Join/Cut/Intersect.
+  const operationAvailability = extrudeOperationAvailability(
+    availableTargetBodies.length,
+    selectedProfileCount,
+  );
+  const hasBooleanTarget = availableTargetBodies.length > 0;
   const needsTarget =
     activeMode !== "new_body" &&
-    (activeMode !== "join" || canCombineWithExistingBody);
+    (activeMode !== "join" || hasBooleanTarget);
   const hasPreviewError = Boolean(previewError);
   const problemInputClass = hasPreviewError
     ? "cad-input cad-input-error mt-2"
     : "cad-input mt-2";
 
   function canUseOperation(nextMode: ExtrudeMode) {
-    if (nextMode === "new_body") {
-      return true;
-    }
-    if (nextMode === "join") {
-      return canCombineWithExistingBody || canJoinSelectedProfiles;
-    }
-    return canCombineWithExistingBody;
+    return operationAvailability[nextMode];
   }
 
   function renderExtentTypeSelect(
@@ -430,9 +440,21 @@ export function ExtrudePreviewPanel({
               label={t("panels.extrude.operation")}
               options={[
                 { value: "new_body", label: t("panels.extrude.newBody") },
-                { value: "join", label: t("panels.extrude.join") },
-                { value: "cut", label: t("panels.extrude.cut") },
-                { value: "intersect", label: t("panels.extrude.intersect") },
+                {
+                  value: "join",
+                  label: t("panels.extrude.join"),
+                  disabled: !operationAvailability.join,
+                },
+                {
+                  value: "cut",
+                  label: t("panels.extrude.cut"),
+                  disabled: !operationAvailability.cut,
+                },
+                {
+                  value: "intersect",
+                  label: t("panels.extrude.intersect"),
+                  disabled: !operationAvailability.intersect,
+                },
               ]}
               disabled={disabled}
               onChange={(value) => {
@@ -445,7 +467,7 @@ export function ExtrudePreviewPanel({
                 void onPreviewMode(nextMode);
               }}
             />
-            {!canCombineWithExistingBody ? (
+            {!hasBooleanTarget ? (
               <p className="mt-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
                 {t("panels.extrude.combineNeedsBody")}
               </p>
@@ -595,10 +617,16 @@ export function ExtrudePreviewPanel({
 
           {/* S5: the most common reason there is nothing to extrude is a sketch
               that only LOOKS closed. Point at the sketch panel, which names the
-              exact ends (open / untied) and can tie them in one click. */}
+              exact ends (open / untied) and can tie them in one click.
+              In an EDIT session (the feature exists) nothing is wrong with the
+              sketch - the user simply deselected every surface, so say that
+              instead: the sketch hint sent them looking for loose ends while the
+              real problem was an empty selection. */}
           {selectedProfileCount === 0 ? (
             <p className="rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs normal-case tracking-normal text-on-surface/70">
-              {t("panels.extrude.noProfileHint")}
+              {phase === "active"
+                ? t("panels.extrude.noSurfacesSelected")
+                : t("panels.extrude.noProfileHint")}
             </p>
           ) : null}
 
@@ -610,7 +638,10 @@ export function ExtrudePreviewPanel({
             className="cad-action-primary flex-1"
             disabled={
               disabled ||
-              (phase === "pending" && selectedProfileCount === 0) ||
+              // An extrude with no surfaces builds nothing in EITHER phase: an
+              // edit that emptied the selection must be cancelled (which restores
+              // the surfaces), never committed as an empty no-op.
+              selectedProfileCount === 0 ||
               Number(depth) === 0 ||
               !Number.isFinite(Number(depth)) ||
               (hasPreviewError && previewErrorBlocksConfirm !== false)

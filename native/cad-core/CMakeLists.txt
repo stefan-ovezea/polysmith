@@ -135,14 +135,25 @@ target_include_directories(clipper2 PUBLIC ${CLIPPER2_DIR}/include)
 # into this project's cache.  hpdf_config.h is generated from its
 # .cmake template; PNG support stays off (no image export).
 enable_language(C)
-set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# zlib 1.4 renamed the examples switch to ZLIB_BUILD_TESTING and split the
+# former single target into ZLIB_BUILD_SHARED / ZLIB_BUILD_STATIC.  Only the
+# static library is linked, so the shared one is switched off rather than
+# merely unused: on Windows its DLL resource/def rules otherwise become part
+# of the configure step.  ZLIB_INSTALL is off because this tree has no install
+# step — without it, zlib adds export sets to the project's install graph.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 # zlib lives outside the cad-core source tree — out-of-tree
 # add_subdirectory requires an explicit binary dir.
 add_subdirectory("${CMAKE_SOURCE_DIR}/../../third_party/zlib"
                  "${CMAKE_BINARY_DIR}/zlib" EXCLUDE_FROM_ALL)
 set(HARU_DIR "${CMAKE_SOURCE_DIR}/../../third_party/libharu")
+# libharu 2.4.6 reduced its config template to the feature switches: the old
+# autoconf-style LIBHPDF_STDC_HEADERS / LIBHPDF_HAVE_*_H / LIBHPDF_PACKAGE_*
+# entries are gone, so only LIBHPDF_HAVE_ZLIB is still substituted.
 set(LIBHPDF_HAVE_ZLIB 1)
-set(LIBHPDF_STDC_HEADERS 1)
 configure_file(
   "${HARU_DIR}/include/hpdf_config.h.cmake"
   "${CMAKE_BINARY_DIR}/include/libharu/hpdf_config.h")
@@ -359,7 +370,10 @@ target_include_directories(cad_core_lib PUBLIC
   ${CMAKE_SOURCE_DIR}/../../third_party
 )
 
-target_link_libraries(cad_core_lib PUBLIC ${OpenCASCADE_LIBRARIES} planegcs dxfrw hpdf clipper2)
+# zlibstatic is named explicitly: core/geometry/shape_snapshot.h compresses the
+# B-rep snapshots with it. It also reaches here transitively through hpdf, but
+# the core's own use should not depend on that.
+target_link_libraries(cad_core_lib PUBLIC ${OpenCASCADE_LIBRARIES} planegcs dxfrw hpdf clipper2 zlibstatic)
 
 add_executable(cad_core
   src/app.cpp
