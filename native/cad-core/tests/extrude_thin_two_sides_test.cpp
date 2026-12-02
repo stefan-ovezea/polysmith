@@ -93,6 +93,32 @@ double thin_wall_volume(const std::string& placement, double thickness,
   return body_volume(document);
 }
 
+// A thin wall on a SKETCH POLYGON profile. The wire path used to build the whole
+// profile and ignore the offset, so the "wall" came out solid - reported as
+// "test2.polysmith is not working", where a 1 mm thin join added 28415 mm3
+// instead of 3028. A rectangle offsets exactly (each side moves by the
+// thickness), so the areas below are not approximations.
+double thin_polygon_wall_volume(const std::string& placement, double thickness,
+                                double thickness2 = 0.0) {
+  DocumentManager manager;
+  manager.create_document();
+  DocumentState document = manager.start_sketch_on_plane("ref-plane-xy");
+  document = manager.add_sketch_rectangle(0.0, 0.0, 40.0, 30.0);
+  const std::vector<std::string> profiles = last_sketch_profiles(document);
+
+  ExtrudeFeatureParameters parameters{};
+  parameters.depth = 10.0;
+  parameters.side1.distance = 10.0;
+  parameters.thin.enabled = true;
+  parameters.thin.placement = placement;
+  parameters.thin.thickness = thickness;
+  parameters.thin.thickness2 = thickness2;
+  document =
+      manager.extrude_profiles(profiles, 10.0, "new_body", std::nullopt,
+                               parameters);
+  return body_volume(document);
+}
+
 }  // namespace
 
 int main() {
@@ -127,6 +153,21 @@ int main() {
   expect(wider_outside > two_sides,
          "a thicker outside width adds material (" +
              std::to_string(wider_outside) + ")");
+
+  // A 40 x 30 rectangle, thin 2 centred: outer 42 x 32, inner 38 x 28, so the
+  // ring is 1344 - 1064 = 280 mm2, 2800 mm3 at 10 mm deep.
+  const double polygon_centre = thin_polygon_wall_volume("center", 2.0);
+  expect(std::abs(polygon_centre - 2800.0) < 1.0,
+         "a thin wall on a sketch POLYGON is a wall, not the whole profile (" +
+             std::to_string(polygon_centre) + " mm3, expected 2800)");
+
+  // Two sides 2 inside / 3 outside: outer 46 x 36 = 1656, inner 36 x 26 = 936
+  // (the inside width takes 2 off each side), so the ring is 720 mm2, 7200 mm3.
+  const double polygon_two_sides =
+      thin_polygon_wall_volume("two_sides", 2.0, 3.0);
+  expect(std::abs(polygon_two_sides - 7200.0) < 1.0,
+         "and two_sides works there too (" + std::to_string(polygon_two_sides) +
+             " mm3, expected 7200)");
 
   std::cout << (failures == 0 ? "\nPASS\n" : "\nFAILURES\n");
   return failures == 0 ? 0 : 1;

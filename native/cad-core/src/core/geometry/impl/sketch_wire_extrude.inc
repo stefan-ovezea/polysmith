@@ -726,9 +726,112 @@ double face_area(const TopoDS_Face& face) {
   return properties.Mass();
 }
 
+// A closed planar wire offset by `distance`. OCCT reads the sign against the
+// wire's own winding, so callers pick the direction by area instead of trusting
+// it (see offset_wire_by_area).
+TopoDS_Wire offset_closed_wire(const TopoDS_Wire& wire, double distance) {
+  // Mitred corners (GeomAbs_Intersection), as a thin wall's corners should be: an
+  // arc join rounds every corner of the wall, so a 40 x 30 frame comes out
+  // 2791 mm3 instead of the 2800 its sides give. SolidCraft says the same of its
+  // thin extrude - "corners are mitred".
+  BRepOffsetAPI_MakeOffset offsetter(wire, GeomAbs_Intersection, false);
+  offsetter.Perform(distance);
+  if (!offsetter.IsDone() || offsetter.Shape().IsNull()) {
+    throw std::runtime_error("thin wall: the profile's offset failed");
+  }
+  for (TopExp_Explorer candidate(offsetter.Shape(), TopAbs_WIRE);
+       candidate.More(); candidate.Next()) {
+    return TopoDS::Wire(candidate.Current());
+  }
+  throw std::runtime_error("thin wall: the profile's offset left no boundary");
+}
+
+TopoDS_Face face_from_wire(const TopoDS_Wire& wire) {
+  BRepBuilderAPI_MakeFace maker(wire);
+  if (!maker.IsDone()) {
+    throw std::runtime_error("thin wall: the offset boundary is not a face");
+  }
+  return maker.Face();
+}
+
+// Offset a closed wire outward or inward by `distance`. Both signs are tried and
+// the one whose face encloses more (outward) or less (inward) area wins, because
+// the sign OCCT reads depends on the wire's winding, which a profile walk does
+// not guarantee.
+TopoDS_Wire offset_wire_by_area(const TopoDS_Wire& wire, double distance,
+                                bool outward) {
+  TopoDS_Wire best;
+  double best_area = outward ? -1.0 : std::numeric_limits<double>::max();
+  for (const double signed_distance : {distance, -distance}) {
+    TopoDS_Wire candidate;
+    try {
+      candidate = offset_closed_wire(wire, signed_distance);
+    } catch (const std::exception&) {
+      continue;
+    }
+    const double area = std::abs(face_area(face_from_wire(candidate)));
+    if ((outward && area > best_area) || (!outward && area < best_area)) {
+      best_area = area;
+      best = candidate;
+    }
+  }
+  if (best.IsNull()) {
+    throw std::runtime_error("thin wall: the profile could not be offset by " +
+                             std::to_string(distance) + " mm");
+  }
+  return best;
+}
+
+// Add `hole_wire` to `face` as a hole, with whichever winding actually removes
+// area: a wire that winds the same way as the outer boundary becomes an island
+// and the hole disappears.
+void add_hole_wire(TopoDS_Face& face, const TopoDS_Wire& hole_wire,
+                   double hole_area_est) {
+  const double area_before = std::abs(face_area(face));
+  TopoDS_Face best_face;
+  double best_error = std::numeric_limits<double>::max();
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    TopoDS_Wire candidate = hole_wire;
+    if (attempt == 1) {
+      candidate.Reverse();
+    }
+    BRepBuilderAPI_MakeFace trial(face);
+    trial.Add(candidate);
+    if (!trial.IsDone()) {
+      continue;
+    }
+    const double error = std::abs(std::abs(face_area(trial.Face())) -
+                                 (area_before - hole_area_est));
+    if (error < best_error) {
+      best_error = error;
+      best_face = trial.Face();
+    }
+  }
+  if (!best_face.IsNull()) {
+    face = best_face;
+  }
+}
+
 TopoDS_Shape make_wire_extrude_shape(
     const ExtrudeFeatureParameters& parameters) {
-  const TopoDS_Wire wire = make_sketch_wire(parameters);
+  const TopoDS_Wire profile_wire = make_sketch_wire(parameters);
+
+  // A thin wall along a sketch profile: the face is the ring between the profile
+  // offset outward and inward, so the offsets are applied to the WIRE (exact
+  // curves kept) before the face is made. Without this the wire path built the
+  // whole profile and the wall came out solid - "test2.polysmith", where a 1 mm
+  // thin extrude joined a 28415 mm3 block instead of a 3030 mm3 wall.
+  TopoDS_Wire wire = profile_wire;
+  std::optional<TopoDS_Wire> thin_inner;
+  if (parameters.thin.enabled) {
+    const auto [outside, inside] = thin_wall_offsets(parameters);
+    if (outside > 1.0e-9) {
+      wire = offset_wire_by_area(profile_wire, outside, /*outward=*/true);
+    }
+    if (inside < -1.0e-9) {
+      thin_inner = offset_wire_by_area(profile_wire, -inside, /*outward=*/false);
+    }
+  }
 
   BRepBuilderAPI_MakeFace face_maker(wire);
   if (!face_maker.IsDone()) {
@@ -780,29 +883,18 @@ TopoDS_Shape make_wire_extrude_shape(
       // leaves it (or adds it).
       const double hole_area_est = std::max(
           std::abs(loop_shoelace(loop)), std::abs(signed_wire_area(hole_wire)));
-      const double area_before = std::abs(face_area(current_face));
-      TopoDS_Face best_face;
-      double best_error = std::numeric_limits<double>::max();
-      for (int attempt = 0; attempt < 2; ++attempt) {
-        TopoDS_Wire candidate = hole_wire;
-        if (attempt == 1) candidate.Reverse();
-        BRepBuilderAPI_MakeFace trial(current_face);
-        trial.Add(candidate);
-        if (!trial.IsDone()) continue;
-        const double error =
-            std::abs(std::abs(face_area(trial.Face())) -
-                     (area_before - hole_area_est));
-        if (error < best_error) {
-          best_error = error;
-          best_face = trial.Face();
-        }
-      }
-      if (!best_face.IsNull()) {
-        current_face = best_face;
-      }
+      add_hole_wire(current_face, hole_wire, hole_area_est);
     } catch (const std::exception&) {
       // Skip this hole — a bad inner loop shouldn't kill the whole face.
     }
+  }
+
+  // The thin wall's inner boundary, added the same way a hole is: whichever
+  // winding takes its own area out of the face.
+  if (thin_inner.has_value()) {
+    const double inner_area =
+        std::abs(face_area(face_from_wire(thin_inner.value())));
+    add_hole_wire(current_face, thin_inner.value(), inner_area);
   }
   const gp_Vec direction =
       extrusion_vector(parameters, parameters.depth);

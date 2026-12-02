@@ -33,6 +33,26 @@ std::vector<SketchProfilePoint> radial_offset_loop(
   return result;
 }
 
+// The distances a thin wall reaches either side of the profile: `first` >= 0
+// away from the loop's interior, `second` <= 0 toward it. Shared by the polygon
+// path (which offsets sampled points) and the exact wire path (which offsets the
+// wire itself), so the two can never disagree about what a placement means.
+std::pair<double, double> thin_wall_offsets(
+    const ExtrudeFeatureParameters& parameters) {
+  const double thickness = parameters.thin.thickness;
+  if (parameters.thin.placement == "center") {
+    return {thickness * 0.5, -thickness * 0.5};
+  }
+  if (parameters.thin.placement == "outside") {
+    return {thickness, 0.0};
+  }
+  if (parameters.thin.placement == "two_sides") {
+    return {parameters.thin.thickness2, -thickness};
+  }
+  // "inside", and anything unknown: all of it toward the interior.
+  return {0.0, -thickness};
+}
+
 void apply_closed_thin_profile(
     const ExtrudeFeatureParameters& parameters,
     const std::vector<SketchProfilePoint>& source_points,
@@ -43,21 +63,7 @@ void apply_closed_thin_profile(
     return;
   }
 
-  const double thickness = parameters.thin.thickness;
-  double outer_offset = 0.0;
-  double inner_offset = -thickness;
-  if (parameters.thin.placement == "center") {
-    outer_offset = thickness * 0.5;
-    inner_offset = -thickness * 0.5;
-  } else if (parameters.thin.placement == "outside") {
-    outer_offset = thickness;
-    inner_offset = 0.0;
-  } else if (parameters.thin.placement == "two_sides") {
-    // The wall is a different width each way from the path: `thickness` toward
-    // the inside of the loop, `thickness2` toward the outside.
-    outer_offset = parameters.thin.thickness2;
-    inner_offset = -thickness;
-  }
+  const auto [outer_offset, inner_offset] = thin_wall_offsets(parameters);
 
   outer_points = radial_offset_loop(source_points, outer_offset);
   std::vector<SketchProfilePoint> inner = radial_offset_loop(source_points, inner_offset);
@@ -73,20 +79,7 @@ std::vector<SketchProfilePoint> make_open_thin_wall(
   if (chain.size() < 2) {
     throw std::runtime_error("Open thin extrude requires at least two points");
   }
-  const double thickness = parameters.thin.thickness;
-  // two_sides splits the wall's width across the path like `center` does, but
-  // with one width each way: `thickness` on the inside, `thickness2` outside.
-  const bool two_sides = parameters.thin.placement == "two_sides";
-  const double left_offset =
-      two_sides ? parameters.thin.thickness2
-      : parameters.thin.placement == "center" ? thickness * 0.5
-      : parameters.thin.placement == "outside" ? thickness
-                                                : 0.0;
-  const double right_offset =
-      two_sides ? -thickness
-      : parameters.thin.placement == "center" ? -thickness * 0.5
-      : parameters.thin.placement == "outside" ? 0.0
-                                                : -thickness;
+  const auto [left_offset, right_offset] = thin_wall_offsets(parameters);
 
   auto offset_point = [&](size_t index, double offset) {
     double tx = 0.0;
