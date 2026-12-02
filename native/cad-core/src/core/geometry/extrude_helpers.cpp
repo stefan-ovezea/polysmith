@@ -106,11 +106,34 @@ std::optional<double> distance_to_body_boundary(
   return best;
 }
 
-std::optional<double> distance_to_face_plane(const DocumentState& document,
-                                             const std::string& face_id,
-                                             const gp_Pnt& origin,
-                                             const gp_Vec& direction,
-                                             double start_offset) {
+std::optional<double> signed_distance_to_face_plane(
+    const DocumentState& document,
+    const std::string& face_id,
+    const gp_Pnt& origin,
+    const gp_Vec& direction) {
+  const auto profile = compute_planar_face_profile(document, face_id);
+  if (!profile.has_value()) {
+    return std::nullopt;
+  }
+  const gp_Pnt target_origin(profile->plane_frame.origin_x,
+                             profile->plane_frame.origin_y,
+                             profile->plane_frame.origin_z);
+  const gp_Vec target_normal(profile->plane_frame.normal_x,
+                             profile->plane_frame.normal_y,
+                             profile->plane_frame.normal_z);
+  const double denom = direction.Dot(target_normal);
+  if (std::abs(denom) <= 1.0e-8) {
+    return std::nullopt;  // parallel: the face cannot say where to start
+  }
+  return gp_Vec(origin, target_origin).Dot(target_normal) / denom;
+}
+
+std::optional<double> distance_to_face_plane(
+    const DocumentState& document,
+    const std::string& face_id,
+    const gp_Pnt& origin,
+    const gp_Vec& direction,
+    double start_offset) {
   const auto profile = compute_planar_face_profile(document, face_id);
   if (!profile.has_value()) {
     return std::nullopt;
@@ -133,6 +156,25 @@ std::optional<double> distance_to_face_plane(const DocumentState& document,
 void resolve_extrude_side_extent(
     const DocumentState& document, ExtrudeFeatureParameters& params,
     ExtrudeFeatureParameters::SideParameters& side, double side_sign) {
+  // From Object: the side starts at a picked face rather than at the sketch
+  // plane. The face is re-resolved here on every rebuild, so the start follows
+  // the face when the model changes instead of freezing a distance. A face
+  // behind the plane gives a negative start, which the shape builder already
+  // handles (it translates the prism along the extrusion).
+  if (side.from_reference_id.has_value() &&
+      !side.from_reference_id->empty()) {
+    const gp_Pnt origin = extrude_plane_origin(params);
+    const gp_Vec direction = extrude_normal_vector(params, side_sign);
+    const auto start = signed_distance_to_face_plane(
+        document, side.from_reference_id.value(), origin, direction);
+    if (!start.has_value()) {
+      throw std::runtime_error(
+          "From Object: the face is parallel to the extrude direction, so it "
+          "cannot say where the solid starts");
+    }
+    side.start_offset = start.value();
+  }
+
   if (side.extent_type == "distance") {
     return;
   }

@@ -116,6 +116,7 @@ extrude_side_from_payload(
                            "taper_angle_degrees",
                            side.taper_angle_degrees);
   side.target_reference_id = read_optional_string(payload, "target_reference_id");
+  side.from_reference_id = read_optional_string(payload, "from_reference_id");
   return side;
 }
 
@@ -129,6 +130,10 @@ json extrude_side_to_payload(
       {"target_reference_id",
        side.target_reference_id.has_value()
            ? json(side.target_reference_id.value())
+           : json(nullptr)},
+      {"from_reference_id",
+       side.from_reference_id.has_value()
+           ? json(side.from_reference_id.value())
            : json(nullptr)},
   };
 }

@@ -29,6 +29,14 @@ std::optional<double> distance_to_face_plane(const DocumentState& document,
                                              const gp_Pnt& origin,
                                              const gp_Vec& direction,
                                              double start_offset);
+// The same measurement without the "must be ahead of the origin" filter, so a
+// face behind the sketch plane gives a negative offset: that is where a side
+// starts for From Object.
+std::optional<double> signed_distance_to_face_plane(
+    const DocumentState& document,
+    const std::string& face_id,
+    const gp_Pnt& origin,
+    const gp_Vec& direction);
 void resolve_extrude_side_extent(const DocumentState& document,
                                  ExtrudeFeatureParameters& params,
                                  ExtrudeFeatureParameters::SideParameters& side,
