@@ -16,6 +16,10 @@ export interface ExtrudeSideParameters {
   start_offset: number;
   taper_angle_degrees: number;
   target_reference_id: string | null;
+  /** From Object: the face this side starts at instead of the sketch plane. */
+  from_reference_id?: string | null;
+  /** End on a non-planar To Object face's surface, carried past its edges. */
+  extend_to_face?: boolean;
 }
 
 export interface ExtrudeThinParameters {

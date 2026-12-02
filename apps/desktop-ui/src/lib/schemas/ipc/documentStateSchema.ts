@@ -128,6 +128,12 @@ export const documentStateSchema = z.object({
               start_offset: z.number().default(0),
               taper_angle_degrees: z.number().default(0),
               target_reference_id: z.string().nullable().default(null),
+              // From Object: the face this side starts at, and whether a
+              // non-planar To Object face ends the solid on its surface. Both
+              // must survive the parse, or editing an extrude through the panel
+              // silently dropped them when the parameters went back to the core.
+              from_reference_id: z.string().nullable().default(null),
+              extend_to_face: z.boolean().default(false),
             })
             .default({
               extent_type: "distance",
@@ -135,6 +141,8 @@ export const documentStateSchema = z.object({
               start_offset: 0,
               taper_angle_degrees: 0,
               target_reference_id: null,
+              from_reference_id: null,
+              extend_to_face: false,
             }),
           side2: z
             .object({
@@ -145,6 +153,8 @@ export const documentStateSchema = z.object({
               start_offset: z.number().default(0),
               taper_angle_degrees: z.number().default(0),
               target_reference_id: z.string().nullable().default(null),
+              from_reference_id: z.string().nullable().default(null),
+              extend_to_face: z.boolean().default(false),
             })
             .nullable()
             .default(null),

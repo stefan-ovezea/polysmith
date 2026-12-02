@@ -136,6 +136,7 @@ json extrude_side_to_payload(
        side.from_reference_id.has_value()
            ? json(side.from_reference_id.value())
            : json(nullptr)},
+      {"extend_to_face", side.extend_to_face},
   };
 }
 
