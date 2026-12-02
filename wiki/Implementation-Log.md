@@ -4,6 +4,63 @@ This document tracks concrete implementation milestones as they land in the code
 
 ## 2026-12-02
 
+### OPEN DEFECT (not fixed): a CUT whose cylinder matches an existing bore removes nothing on an imported body
+
+**Status: open.** Nothing below is a fix.
+
+Reported: re-editing a cut on `projects/test.polysmith` (a STEP import plus a
+joined plate) and switching it to **two sides** produces no hole. One side points
+into the bore that is already open, the other into the imported body. The
+expectation is Fusion's: a cut takes whatever is in its way, and cutting air is
+not an error.
+
+Measured facts, all reproducible from the saved document:
+
+- The cutter is correct. Its preview is a Ø19.36 mm cylinder spanning
+  `y = −37.51 … +2.49`, on the same axis as the bore (`x = 1.45`, `z = −3.55`,
+  frame origin `y = −17.505`, normal `+Y`), and its radius equals the bore's
+  radius exactly (9.679324884978216 mm, both taken from the same sketch circle).
+- There IS material for the second side to remove. Ray-parity on the body mesh
+  (cast `+X` from the axis at `z = −3.55`; an odd crossing count means inside)
+  finds a solid web at **`y = −19.5 … −18.0`**, i.e. across the bore, inside the
+  cutter.
+- The boolean reports success and changes nothing: `BRepAlgoAPI_Cut` with
+  `IsDone() = 1`, target volume 35 571.46 mm³, result 35 571.46 mm³ — identical.
+  Deleting the cut feature leaves the document volume at the same number, so the
+  feature contributes no geometry at all.
+- The same operations on a plain body behave correctly: a 40×20×10 box cut with a
+  Ø10 circle goes 8000 → 7373.3 mm³ (blind, 8 deep) and → 7216.6 mm³ (7 faces,
+  through) when the extent is two-sided 20/20. So the extent math, the shape
+  builder and the branch selection are not the problem.
+
+What was tried in the core, none of which removed the web:
+
+| attempt | result |
+|---|---|
+| `SetFuzzyValue` 1e-4, 1e-3, 1e-2 on the cut | unchanged volume |
+| tool grown about its centre by 0.01 %, 0.1 %, 1 % | unchanged volume |
+| compound (per-solid) path routed through the same robust cut | unchanged volume |
+| cutting each solid of the imported body separately | unchanged volume |
+
+Because the same cut works on a plain body, the suspicion is the imported target:
+a STEP compound whose solids overlap or carry tolerances the BOP will not resolve
+against a shell that shares faces with the cutter. Nothing is proven, and the
+experiments were reverted rather than left to rot in the tree.
+
+Next step, in order:
+
+1. Build a minimal C++ repro in `native/cad-core/tests/`: a wall whose bore shares
+   the cutter's diameter, plus a web across it, then cut with the same cylinder.
+   It must fail before the fix and pass after.
+2. In that test, try `ShapeFix_Shape` on the imported target before the boolean;
+   `BOPAlgo` with glue; and subtracting `Common(target, tool)` instead of the tool.
+3. Only then change the compiler, and only with the test green.
+
+Reproducing the measurement without the UI: load the document in the core, request
+`get_viewport_state`, decode `meshes[0].positions` and `indices16`, and run the
+ray-parity sweep along the axis; compare `solid_faces.count` and the signed volume
+of the mesh with and without the cut feature.
+
 ### Extrude preview: deselecting every profile no longer re-creates a body
 
 Reported: "during preview I deselected the extruded surface showing 0 surfaces
@@ -23,9 +80,20 @@ and issued a command per pass. It now runs once per emptied selection, using the
 same marker the active branch already used, and re-arms when a profile is
 selected again.
 
+**The empty request itself was the real defect** (second report: "I can still
+deselect the surface and no error and the body shows up"). An edit session used to
+push an empty profile list to the core, which emptied the feature and rebuilt the
+body WITHOUT the operation - so an emptied CUT gave back the material it had
+removed, with nothing to explain it. An edit session no longer sends that update
+at all: the feature keeps its committed surfaces until one is picked again, the
+body does not change on deselect, the panel says "No surfaces selected. Pick at
+least one surface, or cancel.", Confirm is disabled while the selection is empty,
+and Cancel restores the selection.
+
 Tests: `app/extrudeProfileSync.test.ts` - one face-extrude per emptied selection,
-re-armed by a new profile selection, and nothing at all when no face is available.
-`pnpm test:ui` 26 files / 151 tests, `tsc --noEmit` and `pnpm lint` clean.
+re-armed by a new profile selection, nothing at all when no face is available, and
+an edit session that keeps the feature intact instead of pushing an empty list.
+`pnpm test:ui` 26 files / 152 tests, `tsc --noEmit` and `pnpm lint` clean.
 
 **The alarm**, following the same report ("no alarm or error ... and the same
 after commit and re-edit"):
