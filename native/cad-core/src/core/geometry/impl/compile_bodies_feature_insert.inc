@@ -86,99 +86,180 @@
         }
       }
       const TopoDS_Shape target_shape = body_shapes[target_id];
-
-      TopoDS_Shape combined = target_shape;
-
-      // A boolean whose tool never meets its target used to "succeed": OCCT
-      // returns a compound holding both solids, so a prism that missed the body
-      // appeared as a floating lump welded into it - reported as "a new body
-      // extruded in a wrong position". Nothing is merged in that case, so skip
-      // the operation and say why. (The reported lump came from an extrude that
-      // had captured the PREVIOUS sketch's plane, so it was built 2 mm off.)
-      //
-      // A Cut must REMOVE material, so it needs a real volume overlap. A tool
-      // that merely touches the body - a cylinder cutting exactly an existing
-      // hole of the same radius, which is the "cutting the hole deforms the
-      // surface" report - removes nothing and is the degenerate case the kernel
-      // handles worst. A Join may legitimately be face-to-face, so touching is
-      // enough there.
-      const bool overlaps_with_volume =
-          shapes_intersect_with_volume(target_shape, shape);
-      const bool touches_only =
-          shapes_touch_without_volume(target_shape, shape);
-      const bool acts_on_target =
-          mode == "cut" ? overlaps_with_volume
-                        : (overlaps_with_volume || touches_only);
-      if (!acts_on_target) {
+      if (target_shape.IsNull()) {
         polysmith::core::log_warn(
             "body_compile",
             "feature " + feature.id + " (" + feature.kind + "): " + mode +
-                " does not reach body '" + target_id +
+                " has no body to act on - body '" + target_id + "' is empty.");
+        continue;
+      }
+
+      // Apply the boolean first, and judge it afterwards.
+      //
+      // A Cut needs no pre-flight test: a cut where there is no material is not
+      // an error, it is a cut that removes nothing, and a Join may legitimately
+      // be face-to-face. What must never happen is a tool that misses the body
+      // being welded in as a floating lump - "a new body extruded in a wrong
+      // position" - and that is a fact about the RESULT, not a guess that can be
+      // made beforehand.
+      //
+      // The pre-flight gate this replaces asked a Common whether the tool
+      // overlapped "with volume", and when that Common produced no solid it fell
+      // back to comparing bounding-box overlap, which is true for any two shapes
+      // whose boxes meet. It therefore reported an overlap for a cylinder
+      // cutting a bore of exactly its own radius - the case in
+      // wiki/Implementation-Log.md that returned the body unchanged - so it
+      // neither caught the lump it was written for nor let that cut through.
+      TopoDS_Shape combined = target_shape;
+
+      // One tool solid at a time. A multi-profile extrusion wraps its prisms in
+      // a compound: passing the whole compound to Fuse/Cut may only take the
+      // first child and leave the rest as separate bodies. A single-solid tool
+      // is the same loop with one child, so both paths now behave identically -
+      // the single-solid path used to apply to `target_shape` instead of the
+      // accumulated result, and to replace the body with the TOOL when the
+      // operation threw.
+      auto apply_tool = [&](const TopoDS_Shape& tool) -> bool {
+        try {
+          std::unique_ptr<BRepAlgoAPI_BooleanOperation> operation;
+          if (mode == "join") {
+            operation = std::make_unique<BRepAlgoAPI_Fuse>(combined, tool);
+          } else if (mode == "cut") {
+            operation = std::make_unique<BRepAlgoAPI_Cut>(combined, tool);
+          } else if (mode == "intersect") {
+            operation = std::make_unique<BRepAlgoAPI_Common>(combined, tool);
+          } else {
+            polysmith::core::log_error(
+                "body_compile",
+                "feature " + feature.id + " (" + feature.kind +
+                    "): unknown boolean mode '" + mode + "'");
+            return false;
+          }
+          operation->Build();
+          if (!operation->IsDone()) {
+            return false;
+          }
+          operation->SimplifyResult();
+          const TopoDS_Shape next = operation->Shape();
+          if (next.IsNull()) {
+            return false;
+          }
+          combined = next;
+          return true;
+        } catch (const std::exception&) {
+          return false;
+        }
+      };
+
+      int tools_applied = 0;
+      int tools_failed = 0;
+      auto apply_and_count = [&](const TopoDS_Shape& tool) {
+        if (apply_tool(tool)) {
+          ++tools_applied;
+        } else {
+          ++tools_failed;
+        }
+      };
+      if (shape.ShapeType() == TopAbs_COMPOUND) {
+        for (TopExp_Explorer tool(shape, TopAbs_SOLID); tool.More();
+             tool.Next()) {
+          apply_and_count(tool.Current());
+        }
+        if (tools_applied + tools_failed == 0) {
+          // A compound that carries no solid: the whole thing is the tool.
+          apply_and_count(shape);
+        }
+      } else {
+        apply_and_count(shape);
+      }
+
+      if (tools_applied == 0) {
+        // Nothing ran. A Cut must never turn the part into the tool, so the body
+        // is left exactly as it was; a Join still shows the prism it could not
+        // merge, so the geometry the user built is not silently lost.
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id + " (" + feature.kind + "): " + mode +
+                " failed on body '" + target_id +
+                "' - the body is unchanged. The tool and the body may not meet, "
+                "or the kernel refused the operation.");
+        if (mode != "cut" && mode != "intersect") {
+          body_shapes[feature.id] = shape;
+          body_frames[feature.id] = initial_frame_for_feature(feature);
+          body_order.push_back(feature.id);
+        }
+        continue;
+      }
+      if (tools_failed > 0) {
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id + " (" + feature.kind + "): " + mode +
+                " skipped " + std::to_string(tools_failed) + " of the tool's " +
+                std::to_string(tools_applied + tools_failed) +
+                " solids on body '" + target_id + "'.");
+      }
+
+      combined = unify_same_domain(combined);
+
+      // What the boolean actually did - read from the result.
+      if (mode == "cut" && boolean_solid_count(combined) == 0) {
+        // The cut took the whole body. A body cut away is gone: it does not
+        // stay in the list as an empty shell, where it would show as a body with
+        // nothing in it and take its face and edge ids with it.
+        //
+        // Accept that only when the tool could have covered the body. A boolean
+        // that loses a body it could not possibly have covered is a kernel
+        // failure, and deleting the user's part for it is the worst outcome
+        // available here - keep the body and say so instead.
+        if (!boolean_tools_may_cover(target_shape, shape)) {
+          polysmith::core::log_warn(
+              "body_compile",
+              "feature " + feature.id +
+                  " (extrude, cut): the cut failed - it would remove all of body "
+                  "'" + target_id + "', which the tool does not cover. The body "
+                  "is kept as it was.");
+          continue;
+        }
+        const auto it = std::find(body_order.begin(), body_order.end(), target_id);
+        if (it != body_order.end()) {
+          body_order.erase(it);
+        }
+        body_shapes.erase(target_id);
+        body_pick_shapes.erase(target_id);
+        // The body's root primitive must not be drawn by the legacy path now
+        // that no body carries it.
+        result.consumed_feature_ids.insert(feature.id);
+        result.consumed_feature_ids.insert(target_id);
+        polysmith::core::log_info(
+            "body_compile",
+            "feature " + feature.id + " (extrude, cut): removed all of body '" +
+                target_id + "', which is gone.");
+        continue;
+      }
+      if (mode == "cut" && !boolean_changed_volume(target_shape, combined)) {
+        // Not an error: cutting where there is no material is allowed, it just
+        // removes nothing. Say so and leave the body alone, so its topology (and
+        // every face and edge id bound to it) is not rebuilt for no reason.
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id +
+                " (extrude, cut): removes no material from body '" + target_id +
+                "', so the body is unchanged. Check that the profile lies over "
+                "the material, and the cut's direction and depth.");
+        continue;
+      }
+      if (mode == "join" && boolean_solid_count(combined) >
+                                boolean_solid_count(target_shape)) {
+        // The join added a solid instead of merging into one: the tool never
+        // met the body. Keep the message the lump reports were filed under.
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id + " (" + feature.kind +
+                "): join does not reach body '" + target_id +
                 "' - nothing was merged. Move the profile onto the body, or use "
                 "New Body.");
         continue;
       }
-
-      // When shape is a compound (multi-profile extrusion wraps
-      // primary + additional profile prisms together), explode and
-      // apply the boolean for each child solid in sequence.  Passing
-      // the whole compound to BRepAlgoAPI_Fuse/Cut may only fuse the
-      // first child, leaving extra solids as separate bodies.
-      if (shape.ShapeType() == TopAbs_COMPOUND) {
-        TopExp_Explorer exp(shape, TopAbs_SOLID);
-        for (; exp.More(); exp.Next()) {
-          try {
-            if (mode == "join") {
-              BRepAlgoAPI_Fuse fuse_op(combined, exp.Current());
-              fuse_op.SimplifyResult();
-              combined = fuse_op.Shape();
-            } else if (mode == "cut") {
-              BRepAlgoAPI_Cut cut_op(combined, exp.Current());
-              cut_op.SimplifyResult();
-              combined = cut_op.Shape();
-            } else if (mode == "intersect") {
-              BRepAlgoAPI_Common common_op(combined, exp.Current());
-              common_op.SimplifyResult();
-              combined = common_op.Shape();
-            } else {
-              throw std::runtime_error("Unknown extrude mode: " + mode);
-            }
-          } catch (const std::exception&) {
-            // skip failing child — don't lose the accumulated result
-          }
-        }
-      } else {
-        // Single-solid path (unchanged logic).
-        try {
-          if (mode == "join") {
-            BRepAlgoAPI_Fuse fuse_op(target_shape, shape);
-            fuse_op.SimplifyResult();
-            combined = fuse_op.Shape();
-          } else if (mode == "cut") {
-            BRepAlgoAPI_Cut cut_op(target_shape, shape);
-            cut_op.SimplifyResult();
-            combined = cut_op.Shape();
-          } else if (mode == "intersect") {
-            BRepAlgoAPI_Common common_op(target_shape, shape);
-            common_op.SimplifyResult();
-            combined = common_op.Shape();
-          } else {
-            throw std::runtime_error("Unknown extrude mode: " + mode);
-          }
-        } catch (const std::exception&) {
-          combined = shape;
-        }
-      }
-
-      if (combined.IsNull()) {
-        // Boolean failure: degrade to an independent body so the user
-        // still sees the new geometry.
-        body_shapes[feature.id] = shape;
-        body_frames[feature.id] = initial_frame_for_feature(feature);
-        body_order.push_back(feature.id);
-        continue;
-      }
-      combined = unify_same_domain(combined);
 
       const bool intersect_as_new_body =
           mode == "intersect" &&
@@ -213,6 +294,16 @@
         }
         body_order.push_back(target_id);
       }
+    } else if (mode == "cut" || mode == "intersect") {
+      // A cut or intersect with no body left to act on - every target consumed
+      // by an earlier cut. It must not slip into the "new body" branch below and
+      // reappear as the tool. A targetless JOIN is different: by rule it joins
+      // the body it meets, and with no body at all it becomes one.
+      polysmith::core::log_warn(
+          "body_compile",
+          "feature " + feature.id + " (" + feature.kind + "): " + mode +
+              " has no body to act on - nothing was built.");
+      continue;
     } else {
       TopoDS_Shape final_shape = shape;
       if (final_shape.ShapeType() == TopAbs_COMPOUND) {

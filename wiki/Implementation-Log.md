@@ -4,9 +4,74 @@ This document tracks concrete implementation milestones as they land in the code
 
 ## 2026-12-02
 
-### OPEN DEFECT (not fixed): a CUT whose cylinder matches an existing bore removes nothing on an imported body
+### FIXED: a cut whose cylinder matches an existing bore, and booleans judged by their result
 
-**Status: open.** Nothing below is a fix.
+The defect recorded below is fixed. It was neither the boolean nor the imported
+target — it was the **tool**.
+
+A symmetric or two-sided extrude was built as two prisms, one per side, fused at
+the sketch plane. That leaves the lateral surface with a doubled seam and the mid
+circle in its boundary wire (17 TShapes, 5 surfaces, an 8-edge lateral wire,
+against 13 / 3 / 4 for a plainly built cylinder), and OCCT then drops that tool
+against a body whose face lies on the same cylinder. Measured on
+`projects/test.polysmith` against the same body:
+
+| tool | result |
+|---|---|
+| the feature's own two-sided tool | `Cut` removes 0.000105 mm3 (a no-op) |
+| a freshly built cylinder, same radius/axis/height | removes **588.667 mm3** |
+| the feature's tool against a plain 80 mm block | removes its whole volume, 11773.348 mm3 |
+
+So the tool was well-formed on its own and wrong only in company — which is why
+fuzzy values, a grown tool, the compound path and per-solid cuts all changed
+nothing.
+
+**Fix 1 — one prism.** `primitive_extrude_shapes.inc` builds a symmetric or
+two-sided extrude as ONE prism spanning both sides, offset by side 2's distance.
+Fusing is kept only where the sides are not one straight prism: a taper flips with
+the side, and a per-side start offset means the sides no longer meet at the plane.
+
+**Fix 2 — judge the result, not a guess.** `compile_bodies_feature_insert.inc` had
+a pre-flight gate that asked a `Common` whether the tool "intersects with volume",
+falling back to bounding-box overlap when the `Common` gave no solid. Bounding
+boxes "overlap" for any two shapes whose boxes meet, so the gate reported an
+overlap for a cylinder cutting a bore of its own radius, and it also missed the
+floating lump it was written for: a Join whose tool sits in a void inside the
+body's box was fused in as a lump. The gate is gone. Booleans now run first and
+are judged from the result — a Cut that changes no volume says "removes no
+material" and leaves the body (and its face and edge ids) alone; a Join that adds
+a solid instead of merging is refused with the old message. A boolean that fails
+no longer replaces the body with the tool, and one tool-solid loop serves the
+compound and single-solid cases alike (the single-solid path used to cut
+`target_shape` rather than the accumulated result).
+
+Verified on the reported document, headless (`get_viewport_state`, volume from the
+triangle soup): **35584.776 -> 34997.597 mm3**, i.e. the cut now removes
+587.18 mm3, and the triangle count goes 36896 -> 36900 as the hole appears.
+
+**Fix 3 — a body the cut consumes is removed, not emptied.** A cut that takes the
+whole body used to leave it in the list with an empty shape: a body with nothing
+in it, still holding face and edge ids. It is now dropped (with its pick shape
+cleared and its root primitive marked consumed, so the legacy path does not draw
+it). Removal is guarded the way SolidCraft guards it (their `tools_may_cover`,
+#15700): accepted only when the tool's box could have covered the body. A boolean
+that loses a body its tool could not cover is a kernel failure, and deleting the
+user's part for it is the worst outcome available — the body is kept and the cut
+warns instead. A cut or intersect with no body left to act on no longer slips
+into the "new body" branch; a targetless Join still becomes one, by rule.
+
+Tests: `tests/boolean_cut_test.cpp` builds the tool through the real builder and
+asserts it is one prism (fails on the fused construction with two edges in the
+sketch plane); `tests/boolean_result_test.cpp` pins a Join into a void being
+refused (it welds a second solid on the old path: 121716.8 -> 123287.6 mm3), a Cut
+with nothing in its path being a no-op, and a real Cut still cutting.
+`pnpm test:core` **96/96**.
+
+### OPEN DEFECT (fixed above): a CUT whose cylinder matches an existing bore removes nothing on an imported body
+
+**Status: fixed — see the entry above.** The write-up is kept because its two
+wrong conclusions are worth not repeating: the boolean was fine, and a
+`Common` that returns nothing does not prove there is nothing to cut.
 
 Reported: re-editing a cut on `projects/test.polysmith` (a STEP import plus a
 joined plate) and switching it to **two sides** produces no hole. One side points
@@ -47,19 +112,15 @@ a STEP compound whose solids overlap or carry tolerances the BOP will not resolv
 against a shell that shares faces with the cutter. Nothing is proven, and the
 experiments were reverted rather than left to rot in the tree.
 
-Next step, in order:
-
-1. Build a minimal C++ repro in `native/cad-core/tests/`: a wall whose bore shares
-   the cutter's diameter, plus a web across it, then cut with the same cylinder.
-   It must fail before the fix and pass after.
-2. In that test, try `ShapeFix_Shape` on the imported target before the boolean;
-   `BOPAlgo` with glue; and subtracting `Common(target, tool)` instead of the tool.
-3. Only then change the compiler, and only with the test green.
+What was planned next — a minimal repro, `ShapeFix_Shape` on the target, `BOPAlgo`
+with glue, subtracting `Common(target, tool)` — was tried; `ShapeFix_Solid` leaves
+the tool unchanged (`IsSame` = 1) and none of the glue or tolerance variants
+changed the outcome, because the tool was being dropped, not mis-tolerated.
 
 Reproducing the measurement without the UI: load the document in the core, request
-`get_viewport_state`, decode `meshes[0].positions` and `indices16`, and run the
-ray-parity sweep along the axis; compare `solid_faces.count` and the signed volume
-of the mesh with and without the cut feature.
+`get_viewport_state`, decode `meshes[0].positions` and `indices16`, and compute the
+signed mesh volume; compare it with and without the cut feature. `.tmptest/cut-volume.mjs`
+does exactly this.
 
 ### Extrude preview: deselecting every profile no longer re-creates a body
 

@@ -531,6 +531,8 @@ polysmith_add_core_test(cad_core_cam_slot_test tests/cam_slot_test.cpp)
 polysmith_add_core_test(cad_core_cam_engrave_test tests/cam_engrave_test.cpp)
 
 polysmith_add_core_test(cad_core_plugin_feature_test tests/plugin_feature_test.cpp)
+polysmith_add_core_test(cad_core_boolean_cut_test tests/boolean_cut_test.cpp)
+polysmith_add_core_test(cad_core_boolean_result_test tests/boolean_result_test.cpp)
 
 polysmith_add_core_test(cad_core_extrude_quality_test tests/extrude_quality_test.cpp)
 

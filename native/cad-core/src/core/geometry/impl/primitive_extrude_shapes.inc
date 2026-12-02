@@ -31,6 +31,47 @@ TopoDS_Shape build_extrude_shape(const ExtrudeFeatureParameters& parameters) {
   try {
     const bool symmetric = parameters.extent_mode == "symmetric";
     const double side1_sign = parameters.depth < 0.0 ? -1.0 : 1.0;
+
+    // A symmetric or two-sided extrude is ONE prism spanning both sides of the
+    // sketch plane. It used to be built as two prisms — one per side — fused at
+    // the plane, which leaves the lateral surface with a doubled seam and the
+    // mid circle in its boundary wire. OCCT's boolean then silently drops the
+    // tool against a body whose face lies on that same cylinder: a cut whose
+    // cylinder exactly matches an existing bore returned the body unchanged
+    // (wiki/Implementation-Log.md, 2026-12-02, "OPEN DEFECT"), while a plainly
+    // built cylinder of the same radius cut the same body correctly.
+    //
+    // Fusing is still needed when the two sides are not one straight prism: a
+    // taper flips with the side, and a per-side start offset means the sides no
+    // longer meet at the sketch plane.
+    const auto& side2 = parameters.side2.value_or(parameters.side1);
+    const bool sides_are_one_prism =
+        parameters.side1.taper_angle_degrees == 0.0 &&
+        side2.taper_angle_degrees == 0.0 &&
+        parameters.side1.start_offset == 0.0 &&
+        side2.start_offset == 0.0;
+
+    if ((symmetric || parameters.extent_mode == "two_sides") &&
+        sides_are_one_prism) {
+      const double distance_1 =
+          resolved_side_distance(parameters, parameters.side1, symmetric);
+      const double distance_2 =
+          resolved_side_distance(parameters, side2, symmetric);
+      ExtrudeFeatureParameters whole_parameters =
+          make_polygon_source(parameters);
+      // One prism of the combined length, then pushed back by side 2 so it
+      // spans side 2 below the plane and side 1 above it.
+      whole_parameters.depth = side1_sign * (distance_1 + distance_2);
+      whole_parameters.extent_mode = "one_side";
+      whole_parameters.side1 = parameters.side1;
+      whole_parameters.side2 = std::nullopt;
+      const TopoDS_Shape whole = build_single_depth_extrude(whole_parameters);
+      if (!whole.IsNull()) {
+        return translate_shape(
+            whole, extrusion_vector(parameters, -side1_sign * distance_2));
+      }
+    }
+
     TopoDS_Shape shape =
         build_extrude_side(parameters, parameters.side1, side1_sign, symmetric);
 

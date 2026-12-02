@@ -1,32 +1,63 @@
-# CURRENT - 2026-12-02: extrude fixes shipped; one open boolean defect
+# CURRENT - 2026-12-02: extrude fixes shipped; the cut defect is fixed
 
-Branch `perf/body-compile-cache`, HEAD `f0c479b2` (pushed to origin, which had no
-upstream before). Today's extrude/sketch/viewport work is committed there; the
-vendored-library bumps (zlib 1.4, libharu 2.4.6, OCCT V8_0_2, FreeType 2.15.0,
-planegcs 1.3) ride in the same commit.
+Branch `dev`, HEAD `08dc35ab` (pushed). Today's extrude/sketch/viewport work is
+committed there; the vendored-library bumps (zlib 1.4, libharu 2.4.6, OCCT
+V8_0_2, FreeType 2.15.0, planegcs 1.3) ride in the same commit.
 
-## OPEN DEFECT — a CUT that matches an existing bore removes nothing on a STEP body
+## FIXED - a CUT that matches an existing bore removed nothing on a STEP body
 
-Full write-up with the measurements and everything already ruled out:
-`wiki/Implementation-Log.md`, entry "2026-12-02 — OPEN DEFECT (not fixed)".
+The defect recorded below was **not** the boolean and **not** the imported
+target. The two-sided cut's tool was built as two prisms fused at the sketch
+plane, which leaves the lateral surface with a doubled seam and the mid circle
+in its boundary wire; OCCT then drops that tool against a body whose bore lies
+on the same cylinder. Measured on `projects/test.polysmith`: the same body cut
+by a plainly built cylinder of the same radius lost 588.67 mm3, the feature's
+own tool lost 0.
 
-Short form: on `projects/test.polysmith` a cut whose cylinder has exactly the
-bore's radius (9.6793) is a no-op — the boolean returns `IsDone() = 1` with the
-target volume unchanged (35 571.46 mm³ before and after). There IS material across
-the bore (`y = −19.5 … −18.0` by ray parity), so the cut should remove it. The
-same cut on a plain body works (8000 → 7216.6 mm³ through hole). Fuzzy values up
-to 1e-2, a tool grown up to 1 %, the compound path and per-solid cuts all left the
-volume identical, so this is the BOP against the imported target, not the extent
-math.
+- `primitive_extrude_shapes.inc`: a symmetric or two-sided extrude is now ONE
+  prism spanning both sides, offset by side 2. Fusing remains only where the
+  sides are not one straight prism (a taper flips per side; a per-side start
+  offset separates them).
+- `compile_bodies_feature_insert.inc`: the pre-flight gate is gone. It asked a
+  Common whether the tool "intersects with volume" and, when that Common gave no
+  solid, fell back to bounding-box overlap - true for any two shapes whose boxes
+  meet. It therefore missed the floating lump it was written for (a join into a
+  void inside the body's box was welded in) and could not judge a cut. Booleans
+  now run first and are judged from the result: a cut that changes no volume
+  warns and leaves the body alone, a join that adds a solid instead of merging
+  is refused. A failed boolean no longer replaces the body with the tool.
+- A cut that takes the WHOLE body now removes the body instead of leaving an
+  empty shell in the list (with its root primitive marked consumed, and its pick
+  shape cleared). Guarded the way SolidCraft guards it (`tools_may_cover`,
+  #15700 there): the removal is only accepted when the tool's box could cover
+  the body, because a boolean that loses a body it could not cover is a kernel
+  failure and deleting the part for it is the worst result available. A cut or
+  intersect with no body left to act on no longer slips into the "new body"
+  branch; a targetless JOIN still becomes one, by rule.
+- Tests: `tests/boolean_cut_test.cpp` (the two-sided tool is one prism - fails
+  on the fused construction) and `tests/boolean_result_test.cpp` (a join into a
+  void is refused; a cut with nothing in its path is a no-op; a real cut cuts).
+- Verified: `pnpm test:core` **96/96**; on the reported document the body goes
+  35584.776 -> 34997.597 mm3, i.e. the cut now removes 587.18 mm3.
 
-Uncommitted experiments in the tree (do not treat as a fix):
-`body_boolean_helpers.inc` (`cut_shape`: fuzzy, volume check, grown retry,
-per-solid fallback), `compile_bodies_feature_insert.inc` (both branches call it),
-`body_compiler.cpp` (includes).
+Remaining from this file: the earlier note below is kept for the record.
 
-Next step: a minimal C++ repro (wall with a coincident bore + a web) in
-`native/cad-core/tests/`, then try `ShapeFix_Shape` on the imported target,
-`BOPAlgo` with glue, and subtracting `Common(target, tool)`.
+## The original report (superseded — kept for the record)
+
+`projects/test.polysmith`: a cut whose cylinder has exactly the bore's radius
+(9.6793) was a no-op — `BRepAlgoAPI_Cut` returned `IsDone() = 1` with the target
+volume unchanged. Material really was across the bore: point-in-solid and a
+3 mm box probe both find ~18 mm3 per probe point at `y = −19.5 … −18.0`.
+
+What the original write-up got wrong, and the fix, are above. Two of its
+ruled-out experiments are worth keeping as facts:
+
+- fuzzy 1e-4 / 1e-3 / 1e-2, a tool grown up to 1 %, the compound path and
+  per-solid cuts all left the volume identical — because the tool itself was
+  dropped, not because the tolerance was too tight;
+- the `Common(target, tool)` that "proved" there was no overlap returned 0.000000
+  mm3 while the material was demonstrably there. Do not trust a Common to answer
+  "is there anything to cut"; measure the result instead.
 
 ## Shipped on `dev` (2026-11-19/20)
 
