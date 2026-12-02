@@ -65,8 +65,79 @@
       continue;
     }
 
-    std::string mode = "new_body";
+    // To Object on a face that is not planar: the side was run past the body, so
+    // end it on the face's surface here, where the document is at hand to
+    // resolve the face. One trim per extrude - two would each keep the piece on
+    // their own side of the same solid and could not both be right.
     if (feature.kind == "extrude" && feature.extrude_parameters.has_value()) {
+      const auto& extrude = feature.extrude_parameters.value();
+      const bool side1_trims = !extrude.side1.trim_face_id.empty();
+      const bool side2_trims =
+          extrude.side2.has_value() && !extrude.side2->trim_face_id.empty();
+      if (side1_trims && side2_trims) {
+        polysmith::core::log_warn(
+            "body_compile",
+            "feature " + feature.id +
+                " (extrude): both sides cannot end on a curved face - only one "
+                "side can be trimmed at a surface. The solid was not built.");
+        continue;
+      }
+      if (side1_trims || side2_trims) {
+        const auto& side = side1_trims ? extrude.side1 : extrude.side2.value();
+        const double side_sign = extrude.depth < 0.0 ? -1.0 : 1.0;
+        // Resolve the face against the body as it stands in THIS compile. The
+        // document-level resolver would recompile, and we are inside that
+        // compile: it recursed until the stack ran out.
+        auto face_of = [&](const std::string& face_id)
+            -> std::optional<TopoDS_Face> {
+          const auto separator = face_id.find(":face:");
+          if (separator == std::string::npos) {
+            return std::nullopt;
+          }
+          const std::string owner = face_id.substr(0, separator);
+          int index = -1;
+          try {
+            index = std::stoi(face_id.substr(separator + 6));
+          } catch (const std::exception&) {
+            return std::nullopt;
+          }
+          const auto body_it = body_shapes.find(owner);
+          if (body_it == body_shapes.end() || body_it->second.IsNull() ||
+              index < 0) {
+            return std::nullopt;
+          }
+          NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+          TopExp::MapShapes(body_it->second, TopAbs_FACE, faces);
+          if (index + 1 > faces.Extent()) {
+            return std::nullopt;
+          }
+          return TopoDS::Face(faces(index + 1));
+        };
+        const auto trim_face = face_of(side.trim_face_id);
+        if (!trim_face.has_value()) {
+          polysmith::core::log_warn(
+              "body_compile",
+              "feature " + feature.id +
+                  " (extrude, to_object): the To Object face no longer resolves "
+                  "on its body - the solid was not built.");
+          continue;
+        }
+        try {
+          shape = polysmith::core::trim_prism_at_face_surface(
+              trim_face.value(), shape,
+              polysmith::core::extrude_plane_origin(extrude),
+              polysmith::core::extrude_normal_vector(
+                  extrude, side1_trims ? side_sign : -side_sign));
+        } catch (const std::exception& error) {
+          polysmith::core::log_warn(
+              "body_compile", "feature " + feature.id +
+                                  " (extrude, to_object): " + error.what());
+          continue;
+        }
+      }
+    }
+
+    std::string mode = "new_body";    if (feature.kind == "extrude" && feature.extrude_parameters.has_value()) {
       mode = feature.extrude_parameters->mode;
     }
 

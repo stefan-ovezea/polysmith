@@ -1,7 +1,18 @@
 #include "core/geometry/extrude_helpers.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRep_Tool.hxx>
+#include <GeomAbs_SurfaceType.hxx>
+#include <Geom_Surface.hxx>
+#include <NCollection_List.hxx>
+#include <Precision.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <Bnd_Box.hxx>
@@ -9,7 +20,9 @@
 #include <TopExp_Explorer.hxx>
 
 #include <array>
+#include <cmath>
 #include <limits>
+#include <utility>
 
 #include "core/geometry/face_geometry.h"
 #include "core/geometry/feature_shape.h"
@@ -153,6 +166,103 @@ std::optional<double> distance_to_face_plane(
   return distance > 1.0e-6 ? std::optional<double>(distance) : std::nullopt;
 }
 
+TopoDS_Shape trim_prism_at_face_surface(const TopoDS_Face& face,
+                                        const TopoDS_Shape& prism,
+                                        const gp_Pnt& origin,
+                                        const gp_Vec& direction) {
+  if (prism.IsNull() || face.IsNull()) {
+    throw std::runtime_error("To Object: there is no solid to end on the face");
+  }
+  BRepAdaptor_Surface adaptor(face);
+  if (adaptor.GetType() == GeomAbs_Plane) {
+    return prism;  // a plane needs no trim: a distance says the same thing
+  }
+  const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+  if (surface.IsNull()) {
+    throw std::runtime_error("To Object: the face carries no surface");
+  }
+
+  // A face big enough to cut the prism clean through: the face's own parameter
+  // range widened a long way, but never past a natural bound (a sphere's
+  // latitude only runs -pi/2 .. pi/2, a cylinder's longitude one turn).
+  double natural_u1 = 0.0, natural_u2 = 0.0, natural_v1 = 0.0, natural_v2 = 0.0;
+  surface->Bounds(natural_u1, natural_u2, natural_v1, natural_v2);
+  const auto widen = [](double low, double high, double natural_low,
+                        double natural_high) {
+    const double span = std::max(high - low, 1.0e-3);
+    const double pad = std::max(span * 10.0, 1.0);
+    double widened_low = low - pad;
+    double widened_high = high + pad;
+    // 1e100 is how OCCT spells "unbounded" (an infinite cylinder's v).
+    if (std::abs(natural_low) < 1.0e100) {
+      widened_low = std::max(widened_low, natural_low);
+    }
+    if (std::abs(natural_high) < 1.0e100) {
+      widened_high = std::min(widened_high, natural_high);
+    }
+    return std::pair<double, double>{widened_low, widened_high};
+  };
+  const auto [u1, u2] =
+      widen(adaptor.FirstUParameter(), adaptor.LastUParameter(), natural_u1,
+            natural_u2);
+  const auto [v1, v2] =
+      widen(adaptor.FirstVParameter(), adaptor.LastVParameter(), natural_v1,
+            natural_v2);
+
+  TopoDS_Shape splitter_tool;
+  try {
+    BRepBuilderAPI_MakeFace big_face(surface, u1, u2, v1, v2,
+                                     Precision::Confusion());
+    if (!big_face.IsDone()) {
+      throw std::runtime_error("the face's surface could not be extended");
+    }
+    splitter_tool = big_face.Face();
+  } catch (const std::exception& error) {
+    throw std::runtime_error(
+        std::string("To Object: the face's surface could not be extended (") +
+        error.what() + ")");
+  }
+
+  NCollection_List<TopoDS_Shape> arguments;
+  arguments.Append(prism);
+  NCollection_List<TopoDS_Shape> tools;
+  tools.Append(splitter_tool);
+  BRepAlgoAPI_Splitter splitter;
+  splitter.SetArguments(arguments);
+  splitter.SetTools(tools);
+  splitter.Build();
+  if (!splitter.IsDone() || splitter.Shape().IsNull()) {
+    throw std::runtime_error(
+        "To Object: the solid could not be ended on the face's surface");
+  }
+
+  // Keep the piece on the origin side of the first crossing: the one whose
+  // nearest point along the extrusion is nearest the sketch plane. That is the
+  // piece the profile sits in, for every ordinary (one-crossing) case.
+  TopoDS_Shape kept;
+  double kept_projection = std::numeric_limits<double>::infinity();
+  for (TopExp_Explorer solid(splitter.Shape(), TopAbs_SOLID); solid.More();
+       solid.Next()) {
+    double nearest = std::numeric_limits<double>::infinity();
+    for (TopExp_Explorer vertex(solid.Current(), TopAbs_VERTEX); vertex.More();
+         vertex.Next()) {
+      const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(vertex.Current()));
+      nearest = std::min(nearest, gp_Vec(origin, point).Dot(direction));
+    }
+    if (std::isfinite(nearest) && nearest < kept_projection) {
+      kept_projection = nearest;
+      kept = solid.Current();
+    }
+  }
+  if (kept.IsNull()) {
+    throw std::runtime_error(
+        "To Object: the face's surface does not cross the extrusion, so there "
+        "is nothing to end on. Move the profile so it runs into the face, or "
+        "choose another To Object face");
+  }
+  return kept;
+}
+
 void resolve_extrude_side_extent(
     const DocumentState& document, ExtrudeFeatureParameters& params,
     ExtrudeFeatureParameters::SideParameters& side, double side_sign) {
@@ -186,11 +296,34 @@ void resolve_extrude_side_extent(
 
   if (side.extent_type == "to_object" && side.target_reference_id.has_value() &&
       side.target_reference_id->find(":face:") != std::string::npos) {
-    distance = distance_to_face_plane(document,
-                                      side.target_reference_id.value(),
-                                      origin,
-                                      direction,
-                                      side.start_offset);
+    distance =
+        distance_to_face_plane(document, side.target_reference_id.value(),
+                               origin, direction, side.start_offset);
+    if (!distance.has_value() && side.extend_to_face) {
+      // A face that is not planar cannot say where the end is with one number:
+      // the surface crosses the profile at a different place at every point.
+      // Run the side well past the body and mark it to be trimmed at the
+      // surface when the solid is built (see trim_prism_at_face_surface).
+      const std::string& face_id = side.target_reference_id.value();
+      const std::string owner = face_id.substr(0, face_id.find(":face:"));
+      const auto reach = distance_to_body_boundary(
+          compiled, owner, origin, direction, side.start_offset,
+          /*through_all=*/true);
+      if (!reach.has_value()) {
+        throw std::runtime_error(
+            "To Object: the face's body is not ahead of the extrusion");
+      }
+      side.distance = reach.value();
+      side.trim_face_id = face_id;
+      return;
+    }
+    if (!distance.has_value() && !side.extend_to_face) {
+      throw std::runtime_error(
+          "To Object: the face is not planar, so its surface would have to be "
+          "carried past its edges to end the solid. That face is a curved one "
+          "(cylinder, cone, sphere or torus): set extend_to_face to end on its "
+          "surface.");
+    }
   } else if (side.extent_type == "through_all" ||
              side.extent_type == "to_object") {
     const std::optional<std::string> body_id =

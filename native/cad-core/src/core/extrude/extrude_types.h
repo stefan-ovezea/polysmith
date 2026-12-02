@@ -22,6 +22,14 @@ struct ExtrudeFeatureParameters {
     // The distance is measured from that face along the extrusion, so the solid
     // begins there and the face is re-resolved on every rebuild.
     std::optional<std::string> from_reference_id;
+    // To Object on a face that is not planar: end on the face's SURFACE carried
+    // past its edges (SolidCraft's extend_to_face). A distance cannot express
+    // that end, so the built solid is trimmed at the surface instead.
+    bool extend_to_face = false;
+    // Set by the resolver when a trim is owed: the side runs past the body and
+    // the compiler trims the solid at this face's surface. Derived state, so it
+    // is never written to the document.
+    std::string trim_face_id;
   };
 
   struct ThinParameters {

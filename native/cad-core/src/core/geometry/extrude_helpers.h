@@ -37,6 +37,21 @@ std::optional<double> signed_distance_to_face_plane(
     const std::string& face_id,
     const gp_Pnt& origin,
     const gp_Vec& direction);
+// End a prism on a face that is NOT planar - a cylinder, cone, sphere or torus -
+// by trimming it at the face's surface carried past the face's edges
+// (`extend_to_face`). No distance can express that end: the surface crosses the
+// prism at a different place for every point of the profile.
+//
+// The prism is built long enough to pass the surface, split by a face made of
+// that surface, and the piece on the `origin` side of the first crossing is
+// kept. Throws when the surface never crosses the prism, so the feature reports
+// a reason instead of keeping the untrimmed solid.
+// Takes the face already resolved: the compiler calls this from inside its own
+// compile pass, so it must not resolve a face the usual way (that recompiles).
+TopoDS_Shape trim_prism_at_face_surface(const TopoDS_Face& face,
+                                        const TopoDS_Shape& prism,
+                                        const gp_Pnt& origin,
+                                        const gp_Vec& direction);
 void resolve_extrude_side_extent(const DocumentState& document,
                                  ExtrudeFeatureParameters& params,
                                  ExtrudeFeatureParameters::SideParameters& side,

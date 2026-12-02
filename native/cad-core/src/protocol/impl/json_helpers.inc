@@ -117,6 +117,7 @@ extrude_side_from_payload(
                            side.taper_angle_degrees);
   side.target_reference_id = read_optional_string(payload, "target_reference_id");
   side.from_reference_id = read_optional_string(payload, "from_reference_id");
+  side.extend_to_face = read_optional_bool_value(payload, "extend_to_face", side.extend_to_face);
   return side;
 }
 
