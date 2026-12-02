@@ -345,6 +345,58 @@ export function ExtrudePreviewPanel({
             )}
           </label>
         ) : null}
+        {side.extent_type === "to_object" ? (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.toOffset")}
+              <input
+                className="cad-input mt-2"
+                type="number"
+                step="0.01"
+                value={side.to_offset ?? 0}
+                disabled={disabled}
+                onChange={(event) => {
+                  updateSide(sideKey, {
+                    to_offset: readNumberInputValue(event.currentTarget),
+                  });
+                }}
+              />
+            </label>
+            <label className="mt-6 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+              <Checkbox
+                checked={side.extend_to_face ?? false}
+                disabled={disabled}
+                ariaLabel={t("panels.extrude.extendToFace")}
+                onCheckedChange={(checked) => {
+                  updateSide(sideKey, { extend_to_face: checked });
+                }}
+              />
+              <span>{t("panels.extrude.extendToFace")}</span>
+            </label>
+          </div>
+        ) : null}
+        {/* From Object: start the side on the face pick that is selected now,
+            instead of a start offset measured by hand. */}
+        <label className="mt-3 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+          <Checkbox
+            checked={Boolean(side.from_reference_id)}
+            disabled={disabled || (!side.from_reference_id && !selectedFaceTargetId)}
+            ariaLabel={t("panels.extrude.fromObject")}
+            onCheckedChange={(checked) => {
+              updateSide(sideKey, {
+                from_reference_id: checked ? (selectedFaceTargetId ?? null) : null,
+              });
+            }}
+          />
+          <span>
+            {t("panels.extrude.fromObject")}
+            {side.from_reference_id && !selectedFaceTargetId
+              ? ` - ${t("panels.extrude.fromObjectKept")}`
+              : selectedFaceTargetId
+                ? ""
+                : ` - ${t("panels.extrude.fromObjectPickFace")}`}
+          </span>
+        </label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
             {t("panels.extrude.startOffset")}

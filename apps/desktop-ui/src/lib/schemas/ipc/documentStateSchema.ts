@@ -132,6 +132,7 @@ export const documentStateSchema = z.object({
               // non-planar To Object face ends the solid on its surface. Both
               // must survive the parse, or editing an extrude through the panel
               // silently dropped them when the parameters went back to the core.
+              to_offset: z.number().default(0),
               from_reference_id: z.string().nullable().default(null),
               extend_to_face: z.boolean().default(false),
             })
@@ -141,6 +142,7 @@ export const documentStateSchema = z.object({
               start_offset: 0,
               taper_angle_degrees: 0,
               target_reference_id: null,
+              to_offset: 0,
               from_reference_id: null,
               extend_to_face: false,
             }),
@@ -153,6 +155,7 @@ export const documentStateSchema = z.object({
               start_offset: z.number().default(0),
               taper_angle_degrees: z.number().default(0),
               target_reference_id: z.string().nullable().default(null),
+              to_offset: z.number().default(0),
               from_reference_id: z.string().nullable().default(null),
               extend_to_face: z.boolean().default(false),
             })
