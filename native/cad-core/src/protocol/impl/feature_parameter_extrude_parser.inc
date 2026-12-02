@@ -275,6 +275,10 @@ parse_extrude_parameters_from_payload(const json& payload,
                                  params.intersect_result);
   params.touching =
       read_optional_string_value(payload, "touching", params.touching);
+  if (payload.contains("symmetric_offset") &&
+      payload.at("symmetric_offset").is_boolean()) {
+    params.symmetric_offset = payload.at("symmetric_offset").get<bool>();
+  }
   if (payload.contains("target_body_id") &&
       payload.at("target_body_id").is_string()) {
     params.target_body_id = payload.at("target_body_id").get<std::string>();

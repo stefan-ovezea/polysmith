@@ -87,6 +87,11 @@ struct ExtrudeFeatureParameters {
   double depth;
   // "one_side", "symmetric", or "two_sides".
   std::string extent_mode = "one_side";
+  // Symmetric only, with a start offset: move the WHOLE prism by the offset
+  // (false, SolidCraft's default) or push both halves away from the sketch
+  // plane, leaving a clearance gap (true). Absent means the gap, which is what
+  // every design saved before the flag had, so those rebuild unchanged.
+  std::optional<bool> symmetric_offset;
   SideParameters side1{};
   std::optional<SideParameters> side2;
   ThinParameters thin{};

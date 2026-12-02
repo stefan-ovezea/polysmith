@@ -365,6 +365,10 @@
                   }},
                  {"mode", feature.extrude_parameters->mode},
                  {"operation", feature.extrude_parameters->operation},
+                 {"symmetric_offset",
+                  feature.extrude_parameters->symmetric_offset.has_value()
+                      ? json(feature.extrude_parameters->symmetric_offset.value())
+                      : json(nullptr)},
                  {"intersect_result",
                   feature.extrude_parameters->intersect_result},
                  {"target_body_id",

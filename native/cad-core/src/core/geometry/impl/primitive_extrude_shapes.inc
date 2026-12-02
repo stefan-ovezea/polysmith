@@ -45,11 +45,18 @@ TopoDS_Shape build_extrude_shape(const ExtrudeFeatureParameters& parameters) {
     // taper flips with the side, and a per-side start offset means the sides no
     // longer meet at the sketch plane.
     const auto& side2 = parameters.side2.value_or(parameters.side1);
+    // Symmetric with a start offset: away from the plane, leaving a clearance
+    // gap (true, and what a design saved before the flag keeps), or the whole
+    // prism moved by the offset (explicitly false, SolidCraft's default).
+    const bool symmetric_gap =
+        !symmetric || parameters.symmetric_offset.value_or(true);
     const bool sides_are_one_prism =
         parameters.side1.taper_angle_degrees == 0.0 &&
         side2.taper_angle_degrees == 0.0 &&
-        parameters.side1.start_offset == 0.0 &&
-        side2.start_offset == 0.0;
+        (symmetric && !symmetric_gap
+             ? true  // one prism, shifted as a whole below
+             : parameters.side1.start_offset == 0.0 &&
+                   side2.start_offset == 0.0);
 
     if ((symmetric || parameters.extent_mode == "two_sides") &&
         sides_are_one_prism) {
@@ -67,8 +74,14 @@ TopoDS_Shape build_extrude_shape(const ExtrudeFeatureParameters& parameters) {
       whole_parameters.side2 = std::nullopt;
       const TopoDS_Shape whole = build_single_depth_extrude(whole_parameters);
       if (!whole.IsNull()) {
+        // A symmetric whole-prism shift moves the prism by the side's offset as
+        // well; the gap case never reaches here with an offset.
+        const double shift =
+            symmetric && !symmetric_gap ? parameters.side1.start_offset : 0.0;
         return translate_shape(
-            whole, extrusion_vector(parameters, -side1_sign * distance_2));
+            whole, extrusion_vector(parameters,
+                                    -side1_sign * distance_2 +
+                                        side1_sign * shift));
       }
     }
 
