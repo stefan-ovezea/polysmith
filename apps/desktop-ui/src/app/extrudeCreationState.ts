@@ -200,5 +200,6 @@ export function activeExtrudeAdvancedParameters(
     thin: params.thin,
     operation,
     intersect_result: params.intersect_result,
+    touching: params.touching ?? "separate",
   };
 }

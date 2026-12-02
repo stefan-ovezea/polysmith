@@ -361,6 +361,7 @@
                       {"enabled", feature.extrude_parameters->thin.enabled},
                       {"thickness", feature.extrude_parameters->thin.thickness},
                       {"placement", feature.extrude_parameters->thin.placement},
+                      {"thickness2", feature.extrude_parameters->thin.thickness2},
                   }},
                  {"mode", feature.extrude_parameters->mode},
                  {"operation", feature.extrude_parameters->operation},

@@ -8,7 +8,7 @@ export type ExtrudeExtentType =
   | "through_all"
   | "to_object"
   | "to_next";
-export type ExtrudeThinPlacement = "center" | "inside" | "outside";
+export type ExtrudeThinPlacement = "center" | "inside" | "outside" | "two_sides";
 
 export interface ExtrudeSideParameters {
   extent_type: ExtrudeExtentType;
@@ -25,6 +25,8 @@ export interface ExtrudeSideParameters {
 export interface ExtrudeThinParameters {
   enabled: boolean;
   thickness: number;
+  /** two_sides: the wall's width on the other side of the path. */
+  thickness2?: number;
   placement: ExtrudeThinPlacement;
 }
 
@@ -35,6 +37,8 @@ export interface ExtrudeAdvancedParameters {
   thin: ExtrudeThinParameters;
   operation: ExtrudeOperation;
   intersect_result: "replace_target" | "new_body";
+  /** What a Join makes of pieces that share no face: refused, or one body. */
+  touching?: "separate" | "one_body";
 }
 
 export interface ExtrudeProfileCommand {

@@ -365,10 +365,26 @@ read_optional_extrude_parameters(
         read_optional_dimension(thin, "thickness", params.thin.thickness);
     params.thin.placement =
         read_optional_string(thin, "placement").value_or(params.thin.placement);
+    params.thin.thickness2 =
+        read_optional_dimension(thin, "thickness2", params.thin.thickness2);
   }
   params.intersect_result =
       read_optional_string(parameter_payload, "intersect_result")
           .value_or(params.intersect_result);
+  // A Join's policy for pieces that share no face, and the bodies a boolean
+  // applies to. Both arrived after the patch path was written, and the panel
+  // sends its advanced block through it.
+  params.touching =
+      read_optional_string(parameter_payload, "touching").value_or(params.touching);
+  if (parameter_payload.contains("target_body_ids") &&
+      parameter_payload.at("target_body_ids").is_array()) {
+    params.target_body_ids.clear();
+    for (const auto& id : parameter_payload.at("target_body_ids")) {
+      if (id.is_string()) {
+        params.target_body_ids.push_back(id.get<std::string>());
+      }
+    }
+  }
   return params;
 }
 

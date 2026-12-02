@@ -343,13 +343,24 @@
                                 boolean_solid_count(target_shape)) {
         // The join added a solid instead of merging into one: the tool never
         // met the body. Keep the message the lump reports were filed under.
-        polysmith::core::log_warn(
-            "body_compile",
-            "feature " + feature.id + " (" + feature.kind +
-                "): join does not reach body '" + target_id +
-                "' - nothing was merged. Move the profile onto the body, or use "
-                "New Body.");
-        continue;
+        //
+        // `touching: one_body` is the other answer to that same fact - keep
+        // every piece in one body rather than refuse it (SolidCraft's
+        // `touching`). The body then holds both solids, which is what the user
+        // asked for by setting it.
+        const bool keep_pieces =
+            feature.kind == "extrude" &&
+            feature.extrude_parameters.has_value() &&
+            feature.extrude_parameters->touching == "one_body";
+        if (!keep_pieces) {
+          polysmith::core::log_warn(
+              "body_compile",
+              "feature " + feature.id + " (" + feature.kind +
+                  "): join does not reach body '" + target_id +
+                  "' - nothing was merged. Move the profile onto the body, use "
+                  "New Body, or set touching to one_body.");
+          continue;
+        }
       }
 
       const bool intersect_as_new_body =

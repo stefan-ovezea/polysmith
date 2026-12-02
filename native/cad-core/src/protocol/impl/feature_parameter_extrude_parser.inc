@@ -261,6 +261,8 @@ parse_extrude_parameters_from_payload(const json& payload,
         read_optional_number(thin, "thickness", params.thin.thickness);
     params.thin.placement =
         read_optional_string_value(thin, "placement", params.thin.placement);
+    params.thin.thickness2 =
+        read_optional_number(thin, "thickness2", params.thin.thickness2);
   }
   if (payload.contains("mode") && payload.at("mode").is_string()) {
     params.mode = payload.at("mode").get<std::string>();
@@ -271,6 +273,8 @@ parse_extrude_parameters_from_payload(const json& payload,
       read_optional_string_value(payload,
                                  "intersect_result",
                                  params.intersect_result);
+  params.touching =
+      read_optional_string_value(payload, "touching", params.touching);
   if (payload.contains("target_body_id") &&
       payload.at("target_body_id").is_string()) {
     params.target_body_id = payload.at("target_body_id").get<std::string>();

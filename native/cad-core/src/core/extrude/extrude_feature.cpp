@@ -56,9 +56,15 @@ void validate_parameters(const ExtrudeFeatureParameters& parameters) {
     }
     if (parameters.thin.placement != "center" &&
         parameters.thin.placement != "inside" &&
-        parameters.thin.placement != "outside") {
+        parameters.thin.placement != "outside" &&
+        parameters.thin.placement != "two_sides") {
       throw std::runtime_error("Unsupported thin extrude placement: " +
                                parameters.thin.placement);
+    }
+    if (parameters.thin.placement == "two_sides" &&
+        parameters.thin.thickness2 < 0.0) {
+      throw std::runtime_error(
+          "Thin extrude: the second side's thickness cannot be negative");
     }
   }
   if (parameters.extent_mode != "one_side" &&

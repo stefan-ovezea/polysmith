@@ -79,10 +79,12 @@ function advancedFromInitial(
     thin: params?.thin ?? {
       enabled: false,
       thickness: 1,
+      thickness2: 0,
       placement: "center",
     },
     operation: params?.operation ?? params?.mode ?? "new_body",
     intersect_result: params?.intersect_result ?? "replace_target",
+    touching: params?.touching ?? "separate",
   };
 }
 
@@ -474,6 +476,37 @@ export function ExtrudePreviewPanel({
             ) : null}
           </label>
 
+          {advanced.operation === "join" ? (
+            <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.touching")}
+              <Dropdown
+                className="mt-2 w-full"
+                value={advanced.touching ?? "separate"}
+                label={t("panels.extrude.touching")}
+                options={[
+                  {
+                    value: "separate",
+                    label: t("panels.extrude.touchingSeparate"),
+                  },
+                  {
+                    value: "one_body",
+                    label: t("panels.extrude.touchingOneBody"),
+                  },
+                ]}
+                disabled={disabled}
+                onChange={(value) => {
+                  updateAdvanced({
+                    ...advanced,
+                    touching: value as "separate" | "one_body",
+                  });
+                }}
+              />
+              <span className="mt-2 block text-[10px] tracking-wide text-on-surface-dim normal-case">
+                {t("panels.extrude.touchingHint")}
+              </span>
+            </label>
+          ) : null}
+
           {advanced.operation === "intersect" ? (
             <fieldset className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
               <legend className="mb-2">{t("panels.extrude.result")}</legend>
@@ -581,30 +614,52 @@ export function ExtrudePreviewPanel({
                     }}
                   />
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["center", "inside", "outside"] as ExtrudeThinPlacement[]).map(
-                    (placement) => (
-                      <button
-                        key={placement}
-                        type="button"
-                        className={
-                          advanced.thin.placement === placement
-                            ? "cad-action-primary"
-                            : "cad-action-ghost"
-                        }
-                        disabled={disabled}
-                        onClick={() => {
-                          updateAdvanced({
-                            ...advanced,
-                            thin: { ...advanced.thin, placement },
-                          });
-                        }}
-                      >
-                        {t(`panels.extrude.${placement}`)}
-                      </button>
-                    ),
-                  )}
-                </div>
+                <Dropdown
+                  className="w-full"
+                  value={advanced.thin.placement}
+                  label={t("panels.extrude.thin")}
+                  options={[
+                    { value: "center", label: t("panels.extrude.center") },
+                    { value: "inside", label: t("panels.extrude.inside") },
+                    { value: "outside", label: t("panels.extrude.outside") },
+                    {
+                      value: "two_sides",
+                      label: t("panels.extrude.twoSides"),
+                    },
+                  ]}
+                  disabled={disabled}
+                  onChange={(value) => {
+                    updateAdvanced({
+                      ...advanced,
+                      thin: {
+                        ...advanced.thin,
+                        placement: value as ExtrudeThinPlacement,
+                      },
+                    });
+                  }}
+                />
+                {advanced.thin.placement === "two_sides" ? (
+                  <label className="block">
+                    {t("panels.extrude.thickness2")}
+                    <input
+                      className="cad-input mt-2"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={advanced.thin.thickness2 ?? 0}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        updateAdvanced({
+                          ...advanced,
+                          thin: {
+                            ...advanced.thin,
+                            thickness2: readNumberInputValue(event.currentTarget),
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                ) : null}
               </div>
             ) : null}
           </fieldset>

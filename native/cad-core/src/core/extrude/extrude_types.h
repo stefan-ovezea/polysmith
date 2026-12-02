@@ -35,8 +35,11 @@ struct ExtrudeFeatureParameters {
   struct ThinParameters {
     bool enabled = false;
     double thickness = 1.0;
-    // "center", "inside", or "outside".
+    // "center", "inside", "outside", or "two_sides".
     std::string placement = "center";
+    // two_sides: the thickness on the OTHER side of the path, so the wall can be
+    // a different width each way (the `thickness` is then the inside one).
+    double thickness2 = 0.0;
   };
 
   std::string sketch_feature_id;
@@ -88,6 +91,10 @@ struct ExtrudeFeatureParameters {
   std::string mode = "new_body";
   std::string operation = "new_body";
   std::string intersect_result = "replace_target";
+  // What a Join makes of pieces that share no face (SolidCraft's `touching`):
+  // "separate" wants them apart, so a tool that only adds a detached lump is
+  // refused; "one_body" keeps every piece in one body.
+  std::string touching = "separate";
   std::optional<std::string> target_body_id;
   // A boolean applied to several bodies at once (an empty list: the single
   // `target_body_id`, or the most recent body as before).

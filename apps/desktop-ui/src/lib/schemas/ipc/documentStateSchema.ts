@@ -162,9 +162,17 @@ export const documentStateSchema = z.object({
             .object({
               enabled: z.boolean().default(false),
               thickness: z.number().default(1),
-              placement: z.enum(["center", "inside", "outside"]).default("center"),
+              thickness2: z.number().default(0),
+              placement: z
+                .enum(["center", "inside", "outside", "two_sides"])
+                .default("center"),
             })
-            .default({ enabled: false, thickness: 1, placement: "center" }),
+            .default({
+              enabled: false,
+              thickness: 1,
+              thickness2: 0,
+              placement: "center",
+            }),
           mode: z
             .enum(["new_body", "join", "cut", "intersect"])
             .default("new_body"),
@@ -175,6 +183,8 @@ export const documentStateSchema = z.object({
             .enum(["replace_target", "new_body"])
             .default("replace_target"),
           target_body_id: z.string().nullable().default(null),
+          target_body_ids: z.array(z.string()).default([]),
+          touching: z.enum(["separate", "one_body"]).default("separate"),
         })
         .nullable(),
       loft_parameters: z
