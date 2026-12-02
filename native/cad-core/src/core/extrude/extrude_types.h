@@ -102,6 +102,12 @@ struct ExtrudeFeatureParameters {
   // "separate" wants them apart, so a tool that only adds a detached lump is
   // refused; "one_body" keeps every piece in one body.
   std::string touching = "separate";
+  // How a taper closes the corners its offset opens (SolidCraft's `corner`):
+  // "preserve_curvature" (the default - each wall continues as itself),
+  // "tangent" (each runs on along its end tangent) or "round" (an arc about the
+  // corner). A taper that closes IN needs no rule: the offset corner is already
+  // sharp there, whichever join is asked for.
+  std::string taper_corner = "preserve_curvature";
   std::optional<std::string> target_body_id;
   // A boolean applied to EVERY body in the model (SolidCraft's "empty targets
   // means all bodies"). Explicit, because an empty list here has always meant

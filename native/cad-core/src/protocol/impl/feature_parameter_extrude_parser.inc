@@ -275,6 +275,8 @@ parse_extrude_parameters_from_payload(const json& payload,
                                  params.intersect_result);
   params.touching =
       read_optional_string_value(payload, "touching", params.touching);
+  params.taper_corner =
+      read_optional_string_value(payload, "corner", params.taper_corner);
   if (payload.contains("target_all_bodies") &&
       payload.at("target_all_bodies").is_boolean()) {
     params.target_all_bodies = payload.at("target_all_bodies").get<bool>();

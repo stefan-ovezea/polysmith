@@ -729,12 +729,9 @@ double face_area(const TopoDS_Face& face) {
 // A closed planar wire offset by `distance`. OCCT reads the sign against the
 // wire's own winding, so callers pick the direction by area instead of trusting
 // it (see offset_wire_by_area).
-TopoDS_Wire offset_closed_wire(const TopoDS_Wire& wire, double distance) {
-  // Mitred corners (GeomAbs_Intersection), as a thin wall's corners should be: an
-  // arc join rounds every corner of the wall, so a 40 x 30 frame comes out
-  // 2791 mm3 instead of the 2800 its sides give. SolidCraft says the same of its
-  // thin extrude - "corners are mitred".
-  BRepOffsetAPI_MakeOffset offsetter(wire, GeomAbs_Intersection, false);
+TopoDS_Wire offset_closed_wire_join(const TopoDS_Wire& wire, double distance,
+                                    GeomAbs_JoinType join) {
+  BRepOffsetAPI_MakeOffset offsetter(wire, join, false);
   offsetter.Perform(distance);
   if (!offsetter.IsDone() || offsetter.Shape().IsNull()) {
     throw std::runtime_error("thin wall: the profile's offset failed");
@@ -744,6 +741,14 @@ TopoDS_Wire offset_closed_wire(const TopoDS_Wire& wire, double distance) {
     return TopoDS::Wire(candidate.Current());
   }
   throw std::runtime_error("thin wall: the profile's offset left no boundary");
+}
+
+TopoDS_Wire offset_closed_wire(const TopoDS_Wire& wire, double distance) {
+  // Mitred corners (GeomAbs_Intersection), as a thin wall's corners should be: an
+  // arc join rounds every corner of the wall, so a 40 x 30 frame comes out
+  // 2791 mm3 instead of the 2800 its sides give. SolidCraft says the same of its
+  // thin extrude - "corners are mitred".
+  return offset_closed_wire_join(wire, distance, GeomAbs_Intersection);
 }
 
 TopoDS_Face face_from_wire(const TopoDS_Wire& wire) {

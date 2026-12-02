@@ -356,6 +356,54 @@ TopoDS_Shape build_extrude_side(
   side_parameters.side1 = side;
   side_parameters.side2 = std::nullopt;
 
+  // A taper whose corners take a rule of their own: the solid is the loft between
+  // the profile and its offset at the far end, so the corner treatment is the
+  // offset's join type. Only a hole-free, non-circular profile goes this way; a
+  // circle tapers into a cone and keeps that.
+  const bool corner_rule = side.taper_angle_degrees != 0.0 &&
+                           (parameters.taper_corner == "round" ||
+                            parameters.taper_corner == "tangent") &&
+                           parameters.profile_kind != "circle" &&
+                           parameters.inner_loops.empty() &&
+                           parameters.profile_points.size() >= 3;
+  if (corner_rule) {
+    const double distance = std::abs(side_parameters.depth);
+    // Same sign as the draft-angle path and the circle's cone: a POSITIVE angle
+    // closes the far end in. The rule chooses how the corners close, never which
+    // way the taper goes.
+    const double delta =
+        -distance * std::tan(side.taper_angle_degrees * kPi / 180.0);
+    try {
+      const TopoDS_Wire base =
+          make_profile_wire(side_parameters, side_parameters.profile_points);
+      const GeomAbs_JoinType join = parameters.taper_corner == "round"
+                                        ? GeomAbs_Arc
+                                        : GeomAbs_Tangent;
+      TopoDS_Wire end = offset_closed_wire_join(base, delta, join);
+      const gp_Vec step = extrusion_vector(side_parameters, side_parameters.depth);
+      if (step.Magnitude() > 1.0e-12) {
+        gp_Trsf shift;
+        shift.SetTranslation(step);
+        end = TopoDS::Wire(
+            BRepBuilderAPI_Transform(end, shift, /*Copy=*/true).Shape());
+      }
+      BRepOffsetAPI_ThruSections loom(/*isSolid=*/true, /*ruled=*/true, 1.0e-6);
+      loom.CheckCompatibility(true);
+      loom.AddWire(base);
+      loom.AddWire(end);
+      loom.Build();
+      if (loom.IsDone() && !loom.Shape().IsNull()) {
+        return translate_shape(
+            loom.Shape(),
+            extrusion_vector(parameters, side_sign * side.start_offset));
+      }
+    } catch (const std::exception&) {
+    }
+    throw std::runtime_error(
+        "Extrude taper with " + parameters.taper_corner +
+        " corners failed. Reduce the taper angle, or use the default corners.");
+  }
+
   TopoDS_Shape shape = build_single_depth_extrude(side_parameters);
   shape = translate_shape(shape, extrusion_vector(parameters,
                                                   side_sign * side.start_offset));

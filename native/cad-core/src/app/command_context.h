@@ -388,6 +388,8 @@ read_optional_extrude_parameters(
   // sends its advanced block through it.
   params.touching =
       read_optional_string(parameter_payload, "touching").value_or(params.touching);
+  params.taper_corner =
+      read_optional_string(parameter_payload, "corner").value_or(params.taper_corner);
   if (parameter_payload.contains("target_all_bodies") &&
       parameter_payload.at("target_all_bodies").is_boolean()) {
     params.target_all_bodies =

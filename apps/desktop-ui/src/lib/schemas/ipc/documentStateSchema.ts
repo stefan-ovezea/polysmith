@@ -188,6 +188,9 @@ export const documentStateSchema = z.object({
           target_body_id: z.string().nullable().default(null),
           target_body_ids: z.array(z.string()).default([]),
           target_all_bodies: z.boolean().default(false),
+          corner: z
+            .enum(["preserve_curvature", "tangent", "round"])
+            .default("preserve_curvature"),
           touching: z.enum(["separate", "one_body"]).default("separate"),
         })
         .nullable(),

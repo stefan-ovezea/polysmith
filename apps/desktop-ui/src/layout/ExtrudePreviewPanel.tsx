@@ -84,6 +84,7 @@ function advancedFromInitial(
     },
     operation: params?.operation ?? params?.mode ?? "new_body",
     target_all_bodies: params?.target_all_bodies ?? false,
+    corner: params?.corner ?? "preserve_curvature",
     intersect_result: params?.intersect_result ?? "replace_target",
     touching: params?.touching ?? "separate",
   };
@@ -529,7 +530,37 @@ export function ExtrudePreviewPanel({
             ) : null}
           </label>
 
-          {advanced.operation === "cut" && availableTargetBodies.length > 1 ? (
+          {advanced.side1.taper_angle_degrees !== 0 ||
+        (advanced.side2?.taper_angle_degrees ?? 0) !== 0 ? (
+          <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+            {t("panels.extrude.corner")}
+            <Dropdown
+              className="mt-2 w-full"
+              value={advanced.corner ?? "preserve_curvature"}
+              label={t("panels.extrude.corner")}
+              options={[
+                {
+                  value: "preserve_curvature",
+                  label: t("panels.extrude.cornerPreserve"),
+                },
+                { value: "tangent", label: t("panels.extrude.cornerTangent") },
+                { value: "round", label: t("panels.extrude.cornerRound") },
+              ]}
+              disabled={disabled}
+              onChange={(value) => {
+                updateAdvanced({
+                  ...advanced,
+                  corner: value as "preserve_curvature" | "tangent" | "round",
+                });
+              }}
+            />
+            <span className="mt-2 block text-[10px] tracking-wide text-on-surface-dim normal-case">
+              {t("panels.extrude.cornerHint")}
+            </span>
+          </label>
+        ) : null}
+
+        {advanced.operation === "cut" && availableTargetBodies.length > 1 ? (
           <label className="mt-3 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
             <Checkbox
               checked={advanced.target_all_bodies ?? false}

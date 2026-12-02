@@ -371,6 +371,7 @@
                       : json(nullptr)},
                  {"intersect_result",
                   feature.extrude_parameters->intersect_result},
+                 {"corner", feature.extrude_parameters->taper_corner},
                  {"target_all_bodies",
                   feature.extrude_parameters->target_all_bodies},
                  {"target_body_id",
