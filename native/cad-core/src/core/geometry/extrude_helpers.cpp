@@ -123,22 +123,75 @@ std::optional<double> signed_distance_to_face_plane(
     const DocumentState& document,
     const std::string& face_id,
     const gp_Pnt& origin,
-    const gp_Vec& direction) {
+    const gp_Vec& direction,
+    const std::optional<gp_Pnt>& through) {
   const auto profile = compute_planar_face_profile(document, face_id);
   if (!profile.has_value()) {
     return std::nullopt;
   }
-  const gp_Pnt target_origin(profile->plane_frame.origin_x,
-                             profile->plane_frame.origin_y,
-                             profile->plane_frame.origin_z);
-  const gp_Vec target_normal(profile->plane_frame.normal_x,
-                             profile->plane_frame.normal_y,
-                             profile->plane_frame.normal_z);
-  const double denom = direction.Dot(target_normal);
+  const gp_Pnt plane_point(profile->plane_frame.origin_x,
+                           profile->plane_frame.origin_y,
+                           profile->plane_frame.origin_z);
+  const gp_Vec plane_normal(profile->plane_frame.normal_x,
+                            profile->plane_frame.normal_y,
+                            profile->plane_frame.normal_z);
+  const double denom = direction.Dot(plane_normal);
   if (std::abs(denom) <= 1.0e-8) {
     return std::nullopt;  // parallel: the face cannot say where to start
   }
-  return gp_Vec(origin, target_origin).Dot(target_normal) / denom;
+  if (!through.has_value()) {
+    // At the face frame's origin: the level the line through `origin` meets the
+    // plane at.
+    return gp_Vec(origin, plane_point).Dot(plane_normal) / denom;
+  }
+  // Through a given point: the line through `through` parallel to the extrusion
+  // meets the plane at a step `s` along itself, and the start offset is how far
+  // that point is along the extrusion plus `s`. For a face square to the
+  // extrusion this is just the face's height, whatever point it is asked through
+  // - which is why the face origin served in the first place; for a face at a
+  // slant it is the level through that point, and no other.
+  const double s = gp_Vec(through.value(), plane_point).Dot(plane_normal) / denom;
+  return gp_Vec(origin, through.value()).Dot(direction) + s;
+}
+
+// The middle of the profile in world space: the point a slanted face's level is
+// taken through. Empty when the profile says nothing about where its material
+// is.
+std::optional<gp_Pnt> profile_middle_in_world(
+    const ExtrudeFeatureParameters& parameters) {
+  double x = 0.0;
+  double y = 0.0;
+  if (!parameters.profile_points.empty()) {
+    for (const auto& point : parameters.profile_points) {
+      x += point.x;
+      y += point.y;
+    }
+    const double count = static_cast<double>(parameters.profile_points.size());
+    x /= count;
+    y /= count;
+  } else if (parameters.profile_kind == "circle") {
+    // A circle carries its centre, not sample points.
+    x = parameters.start_x;
+    y = parameters.start_y;
+  } else if (parameters.profile_kind == "rectangle") {
+    x = parameters.start_x + parameters.width * 0.5;
+    y = parameters.start_y + parameters.height * 0.5;
+  } else {
+    return std::nullopt;
+  }
+  if (parameters.plane_frame.has_value()) {
+    const auto& frame = parameters.plane_frame.value();
+    return gp_Pnt(frame.origin_x + frame.x_axis_x * x + frame.y_axis_x * y,
+                  frame.origin_y + frame.x_axis_y * x + frame.y_axis_y * y,
+                  frame.origin_z + frame.x_axis_z * x + frame.y_axis_z * y);
+  }
+  if (parameters.plane_id == "ref-plane-xy") {
+    return gp_Pnt(x, y, 0.0);
+  }
+  if (parameters.plane_id == "ref-plane-yz") {
+    return gp_Pnt(0.0, x, y);
+  }
+  return gp_Pnt(x, 0.0, y);
 }
 
 std::optional<double> distance_to_face_plane(
@@ -275,8 +328,13 @@ void resolve_extrude_side_extent(
       !side.from_reference_id->empty()) {
     const gp_Pnt origin = extrude_plane_origin(params);
     const gp_Vec direction = extrude_normal_vector(params, side_sign);
+    // Through the profile's own middle: on a face at a slant the level differs
+    // for every point of it, and the middle is the middle of the material the
+    // user drew (SolidCraft's `from_level`). A face square to the extrusion
+    // gives the same level either way.
     const auto start = signed_distance_to_face_plane(
-        document, side.from_reference_id.value(), origin, direction);
+        document, side.from_reference_id.value(), origin, direction,
+        profile_middle_in_world(params));
     if (!start.has_value()) {
       throw std::runtime_error(
           "From Object: the face is parallel to the extrude direction, so it "

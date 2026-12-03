@@ -36,9 +36,10 @@ void validate_parameters(const ExtrudeFeatureParameters& parameters) {
     if (side.distance == 0.0) {
       throw std::runtime_error(label + " distance must be greater than zero");
     }
-    if (side.start_offset < 0.0) {
-      throw std::runtime_error(label + " start offset must be non-negative");
-    }
+    // A start offset may be NEGATIVE: From Object resolves one from a face at a
+    // slant to the extrusion, and that face can sit behind the sketch plane at
+    // the profile's middle. The shape builder translates the prism by the
+    // offset, so a negative one starts the solid on the far side.
     if (std::abs(side.taper_angle_degrees) >= 89.0) {
       throw std::runtime_error(label + " taper angle must be less than 89 degrees");
     }

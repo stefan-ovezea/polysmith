@@ -32,11 +32,19 @@ std::optional<double> distance_to_face_plane(const DocumentState& document,
 // The same measurement without the "must be ahead of the origin" filter, so a
 // face behind the sketch plane gives a negative offset: that is where a side
 // starts for From Object.
+//
+// `through` is the point the level is taken through. A face at a slant to the
+// extrusion is met at a different level by every point of the profile, so the
+// point decides where the solid starts: From Object passes the profile's own
+// middle, which is SolidCraft's `from_level`. Without it the face frame's origin
+// stands in - an arbitrary point on the face, which made a slanted face start at
+// a level that did not depend on where the profile was drawn.
 std::optional<double> signed_distance_to_face_plane(
     const DocumentState& document,
     const std::string& face_id,
     const gp_Pnt& origin,
-    const gp_Vec& direction);
+    const gp_Vec& direction,
+    const std::optional<gp_Pnt>& through = std::nullopt);
 // End a prism on a face that is NOT planar - a cylinder, cone, sphere or torus -
 // by trimming it at the face's surface carried past the face's edges
 // (`extend_to_face`). No distance can express that end: the surface crosses the
