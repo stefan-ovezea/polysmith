@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentState, ViewportState } from "../types/ipc";
 import {
+  activeExtrudeAdvancedParameters,
   booleanTargetBodies,
+  booleanTargetIds,
   extrudeOperationAvailability,
   initialSideDistance,
   pendingExtrudeActionFromSelection,
@@ -144,5 +146,103 @@ describe("extrudeOperationAvailability", () => {
       cut: false,
       intersect: false,
     });
+  });
+});
+
+describe("activeExtrudeAdvancedParameters", () => {
+  type StoredParameters = Parameters<typeof activeExtrudeAdvancedParameters>[0];
+
+  // The panel's advanced block IS what it sends back, so every field the core
+  // stores has to arrive here. `corner`, the several-body target list and the
+  // every-body flag were dropped on re-edit: the panel showed their defaults and
+  // writing them back changed the design. The same class as the side distance
+  // losing its sign (initialSideDistance above).
+  it("carries every stored field back into the panel", () => {
+    const stored = {
+      extent_mode: "one_side",
+      side1: {
+        extent_type: "distance",
+        distance: 10,
+        start_offset: 2,
+        taper_angle_degrees: 15,
+        to_offset: 2.5,
+      },
+      side2: null,
+      thin: { enabled: true, placement: "center", thickness: 1, thickness2: 0 },
+      operation: "cut",
+      intersect_result: "replace_target",
+      touching: "one_body",
+      target_all_bodies: true,
+      target_body_ids: ["feature-2", "feature-4"],
+      corner: "round",
+    } as unknown as StoredParameters;
+
+    const advanced = activeExtrudeAdvancedParameters(stored, "cut");
+
+    expect(advanced?.corner).toBe("round");
+    expect(advanced?.target_body_ids).toEqual(["feature-2", "feature-4"]);
+    expect(advanced?.target_all_bodies).toBe(true);
+    expect(advanced?.touching).toBe("one_body");
+    expect(advanced?.side1.taper_angle_degrees).toBe(15);
+    expect(advanced?.side1.to_offset).toBe(2.5);
+  });
+
+  // A feature saved before those fields existed must not come back as undefined:
+  // the panel would render "Round" as nothing and send null on confirm.
+  it("fills a default for a feature saved before the field existed", () => {
+    const stored = {
+      extent_mode: "one_side",
+      side1: {
+        extent_type: "distance",
+        distance: 10,
+        start_offset: 0,
+        taper_angle_degrees: 0,
+      },
+      side2: null,
+      thin: { enabled: false, placement: "center", thickness: 1 },
+      operation: "new_body",
+      intersect_result: "replace_target",
+    } as unknown as StoredParameters;
+
+    const advanced = activeExtrudeAdvancedParameters(stored, "new_body");
+
+    expect(advanced?.corner).toBe("preserve_curvature");
+    expect(advanced?.target_body_ids).toEqual([]);
+    expect(advanced?.target_all_bodies).toBe(false);
+    expect(advanced?.touching).toBe("separate");
+  });
+});
+
+describe("booleanTargetIds", () => {
+  // An empty list means "the most recent body" in the core, so a boolean that
+  // names nothing must not send one: it returns null and the panel omits the
+  // field.
+  it("names nothing when only the dropdown has a body", () => {
+    expect(booleanTargetIds("feature-2", [])).toBeNull();
+    expect(booleanTargetIds(null, [])).toBeNull();
+  });
+
+  it("lists the dropdown target first, then the extras", () => {
+    expect(booleanTargetIds("feature-2", ["feature-4"])).toEqual([
+      "feature-2",
+      "feature-4",
+    ]);
+    expect(booleanTargetIds(null, ["feature-2", "feature-4"])).toEqual([
+      "feature-2",
+      "feature-4",
+    ]);
+  });
+
+  it("does not repeat a body the dropdown already names", () => {
+    expect(
+      booleanTargetIds("feature-2", ["feature-2", "feature-4"]),
+    ).toEqual(["feature-2", "feature-4"]);
+  });
+
+  it("ignores blank entries", () => {
+    expect(booleanTargetIds("feature-2", ["", "feature-4"])).toEqual([
+      "feature-2",
+      "feature-4",
+    ]);
   });
 });

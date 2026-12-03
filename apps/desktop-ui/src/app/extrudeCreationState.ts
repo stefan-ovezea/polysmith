@@ -58,6 +58,29 @@ export function extrudeOperationAvailability(
   };
 }
 
+// The bodies one boolean acts on: the target from the dropdown plus any extras
+// ticked under it.
+//
+// "Several bodies" needs a list, and a list with one entry is just the dropdown,
+// so the result is only worth sending when it names more than the primary target.
+// An EMPTY list means "the most recent body" in the core, which is why this
+// returns `null` rather than `[]` when nothing extra is picked: an empty list
+// would silently re-route the boolean.
+export function booleanTargetIds(
+  primaryId: string | null,
+  extraIds: readonly string[],
+): string[] | null {
+  const ids: string[] = [];
+  if (primaryId) {
+    ids.push(primaryId);
+  }
+  for (const id of extraIds) {
+    if (id && !ids.includes(id)) {
+      ids.push(id);
+    }
+  }
+  return ids.length > 1 ? ids : null;
+}
 // The distance shown in the panel's field when an existing extrude is re-edited.
 //
 // The panel's distance IS the user's signed input (typing -3 flips the
@@ -193,6 +216,10 @@ export function activeExtrudeAdvancedParameters(
   if (!params) {
     return null;
   }
+  // Every field the panel can change has to travel back with it, or re-editing a
+  // feature silently drops what the panel does not carry: the side distance lost
+  // its sign this way (see initialSideDistance above), and `corner` and the
+  // several-body target list were missing here until they were added.
   return {
     extent_mode: params.extent_mode,
     side1: params.side1,
@@ -202,5 +229,7 @@ export function activeExtrudeAdvancedParameters(
     intersect_result: params.intersect_result,
     touching: params.touching ?? "separate",
     target_all_bodies: params.target_all_bodies ?? false,
+    target_body_ids: params.target_body_ids ?? [],
+    corner: params.corner ?? "preserve_curvature",
   };
 }

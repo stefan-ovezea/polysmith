@@ -43,6 +43,8 @@ export interface ExtrudeAdvancedParameters {
   touching?: "separate" | "one_body";
   /** Cut into every body in the model, for one cut through an assembly. */
   target_all_bodies?: boolean;
+  /** Several bodies one boolean applies to. */
+  target_body_ids?: string[];
   /** How a taper closes the corners it opens. */
   corner?: "preserve_curvature" | "tangent" | "round";
 }

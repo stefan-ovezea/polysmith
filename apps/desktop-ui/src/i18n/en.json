@@ -1549,6 +1549,7 @@
       "thickness": "Thickness",
       "thickness2": "Thickness outside",
       "allBodies": "Every body",
+      "alsoCut": "Also cut into",
       "corner": "Taper corners",
       "cornerPreserve": "Preserve curvature",
       "cornerTangent": "Tangent",

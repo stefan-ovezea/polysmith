@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox, Dropdown, ScrollArea } from "@/lib";
-import { extrudeOperationAvailability, initialSideDistance } from "@/app/extrudeCreationState";
+import {
+  booleanTargetIds,
+  extrudeOperationAvailability,
+  initialSideDistance,
+} from "@/app/extrudeCreationState";
 import type {
   ExtrudeAdvancedParameters,
   ExtrudeExtentMode,
@@ -115,6 +119,13 @@ export function ExtrudePreviewPanel({
   const [targetBodyId, setTargetBodyId] = useState<string | null>(
     initialTargetBodyId,
   );
+  // Bodies ticked under "Also cut into": the dropdown names the first, this names
+  // the rest, so one boolean can act on several bodies.
+  const [extraTargetIds, setExtraTargetIds] = useState<string[]>(() =>
+    (initialParameters?.target_body_ids ?? []).filter(
+      (id) => id !== initialTargetBodyId,
+    ),
+  );
   const [advanced, setAdvanced] = useState<ExtrudeAdvancedParameters>(() =>
     advancedFromInitial(initialDepth, initialParameters),
   );
@@ -190,10 +201,14 @@ export function ExtrudePreviewPanel({
         depth: parsedDepth,
         mode: next.operation,
         target_body_id: targetBodyId,
+        target_body_ids: booleanTargetIds(targetBodyId, extraTargetIds) ?? [],
         ...next,
       });
     } else {
-      void onPreviewParameters(next);
+      void onPreviewParameters({
+        ...next,
+        target_body_ids: booleanTargetIds(targetBodyId, extraTargetIds) ?? [],
+      });
     }
   }
 
@@ -577,6 +592,43 @@ export function ExtrudePreviewPanel({
           </label>
         ) : null}
 
+        {(advanced.operation === "cut" || advanced.operation === "intersect") &&
+        availableTargetBodies.length > 1 &&
+        !(advanced.target_all_bodies ?? false) ? (
+          <div className="mt-3">
+            <p className="text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.alsoCut")}
+            </p>
+            <div className="mt-2 max-h-28 space-y-1 overflow-y-auto pr-1">
+              {availableTargetBodies
+                .filter((body) => body.id !== targetBodyId)
+                .map((body) => (
+                  <label
+                    key={body.id}
+                    className="flex items-center gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case"
+                  >
+                    <Checkbox
+                      checked={extraTargetIds.includes(body.id)}
+                      disabled={disabled}
+                      ariaLabel={body.label}
+                      onCheckedChange={(checked) => {
+                        const next = checked
+                          ? [...extraTargetIds, body.id]
+                          : extraTargetIds.filter((id) => id !== body.id);
+                        setExtraTargetIds(next);
+                        updateAdvanced({
+                          ...advanced,
+                          target_body_ids:
+                            booleanTargetIds(targetBodyId, next) ?? [],
+                        });
+                      }}
+                    />
+                    <span className="truncate">{body.label}</span>
+                  </label>
+                ))}
+            </div>
+          </div>
+        ) : null}
         {advanced.operation === "join" ? (
             <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
               {t("panels.extrude.touching")}
