@@ -226,4 +226,76 @@ describe("viewport mesh cache", () => {
     expect(replaced.meshes.map((m) => m.primitive_id)).toEqual(["new-a"]);
     expect(knownMeshRevisions()).toEqual({ "new-a": "1" });
   });
+
+  it("keeps the cut overlay a scene-unchanged reply carries", () => {
+    // Reported: selecting a cut extrude showed the body cut but never the red
+    // cutter, so a 200 mm tool through a 20 mm plate showed no extension. The
+    // overlay is emitted from what is SELECTED, not from scene geometry, so the
+    // core sends it on a `scene_unchanged` reply too - and reusing the previous
+    // reply's array here dropped exactly that.
+    const full = mergeViewportMeshes(
+      scenePayload({
+        meshes: [mesh("a")],
+        mesh_revisions: { a: "1" },
+        solid_faces: [],
+        selected_faces: [],
+        cut_previews: [],
+      }),
+    );
+    expect(full?.cut_previews).toEqual([]);
+
+    const cutter = {
+      id: "feature-2",
+      positions: "cG9zaXRpb25z",
+      normals: "",
+      indices: "aW5kaWNlcw==",
+    };
+    const merged = mergeViewportMeshes(
+      scenePayload({
+        meshes: [],
+        mesh_revisions: { a: "1" },
+        scene_unchanged: true,
+        solid_faces: [],
+        selected_faces: [],
+        cut_previews: [cutter],
+      }),
+    );
+
+    expect(merged?.cut_previews).toEqual([cutter]);
+    // The body still comes from the cache, not from the delta.
+    expect(merged?.meshes.map((m) => m.primitive_id)).toEqual(["a"]);
+  });
+
+  it("clears the overlay when the cut is deselected", () => {
+    // The other half: a scene-unchanged reply with no previews must take the
+    // overlay away again, or the red tool would stay on screen after the panel
+    // closes.
+    mergeViewportMeshes(
+      scenePayload({
+        meshes: [mesh("a")],
+        mesh_revisions: { a: "1" },
+        solid_faces: [],
+        selected_faces: [],
+        cut_previews: [
+          {
+            id: "feature-2",
+            positions: "cG9zaXRpb25z",
+            normals: "",
+            indices: "aW5kaWNlcw==",
+          },
+        ],
+      }),
+    );
+    const merged = mergeViewportMeshes(
+      scenePayload({
+        meshes: [],
+        mesh_revisions: { a: "1" },
+        scene_unchanged: true,
+        solid_faces: [],
+        selected_faces: [],
+        cut_previews: [],
+      }),
+    );
+    expect(merged?.cut_previews).toEqual([]);
+  });
 });

@@ -1,10 +1,13 @@
 DocumentState DocumentManager::extrude_open_entities(
     const std::vector<std::string>& entity_ids,
     double depth,
-    const std::string& mode,
+    const std::string& requested_mode,
     const std::optional<std::string>& target_body_id,
     const std::optional<ExtrudeFeatureParameters>& parameters) {
   require_document();
+  // "auto" asks the core to decide the operation from the geometry (see
+  // apply_automatic_extrude_mode); it is the automatic, empty-mode path.
+  const std::string mode = normalize_extrude_mode_name(requested_mode);
   if (entity_ids.empty()) {
     throw std::runtime_error("No sketch entities selected");
   }

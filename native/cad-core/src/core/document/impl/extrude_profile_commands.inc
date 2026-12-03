@@ -10,10 +10,13 @@ DocumentState DocumentManager::extrude_profile(
 DocumentState DocumentManager::extrude_profiles(
     const std::vector<std::string>& profile_ids,
     double depth,
-    const std::string& mode,
+    const std::string& requested_mode,
     const std::optional<std::string>& target_body_id,
     const std::optional<ExtrudeFeatureParameters>& parameters) {
   require_document();
+  // "auto" means "decide from the geometry": it is the automatic path, which is
+  // the empty mode.
+  const std::string mode = normalize_extrude_mode_name(requested_mode);
   if (profile_ids.empty()) {
     throw std::runtime_error("No sketch profiles selected");
   }

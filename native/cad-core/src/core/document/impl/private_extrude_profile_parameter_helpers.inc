@@ -533,6 +533,18 @@ bool refresh_extrude_profile_geometry(const DocumentState& document,
 // extrusion creates separate body instead of Join". The downgrade is only right
 // for a multi-group extrude, where chaining every profile group into the most
 // recent body would merge unrelated prisms into one body.
+// "auto" (and "automatic") asks the core to decide the operation from the
+// geometry instead of the caller naming one. The automatic path is the empty
+// mode, so that is what it normalises to: without this, "auto" reached the
+// compiler as a boolean mode of its own and the body was dropped with
+// "unknown boolean mode 'auto'".
+std::string normalize_extrude_mode_name(const std::string& mode) {
+  if (mode == "auto" || mode == "automatic") {
+    return std::string();
+  }
+  return mode;
+}
+
 void normalize_extrude_operation_mode(ExtrudeFeatureParameters& parameters,
                                       bool keep_untargeted_join = false) {
   if (parameters.operation.empty()) {
@@ -553,21 +565,30 @@ void apply_automatic_extrude_mode(const DocumentState& document,
   parameters.mode = "new_body";
   parameters.target_body_id = std::nullopt;
 
+  // An extrude that goes INTO a body CUTS it; one that does not, joins what it
+  // meets (Fusion's auto, and SolidCraft's - see its auto_operation). "Goes
+  // into" is asked first and on its own: a prism standing on a face shares a
+  // face with the body, so asking "does it touch?" first read a pocket as a
+  // Join the moment its walls met the body's.
+  //
+  // The question is volume overlap, which is what SolidCraft's 0.1 mm probe
+  // past the profile answers, without a probe point to place and with no
+  // bounding-box fallback to mistake a body the prism merely shares space with
+  // for one it cuts.
+  if (const auto entered = find_body_entered_by_extrude(document, parameters);
+      entered.has_value()) {
+    parameters.operation = "cut";
+    parameters.mode = "cut";
+    parameters.target_body_id = entered;
+    return;
+  }
+
   if (const auto touching =
           find_touching_body_for_extrude(document, parameters);
       touching.has_value()) {
     parameters.operation = "join";
     parameters.mode = "join";
     parameters.target_body_id = touching;
-    return;
-  }
-
-  if (const auto intersected =
-          find_intersecting_body_for_extrude(document, parameters);
-      intersected.has_value()) {
-    parameters.operation = "cut";
-    parameters.mode = "cut";
-    parameters.target_body_id = intersected;
     return;
   }
 

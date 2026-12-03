@@ -261,6 +261,8 @@ parse_extrude_parameters_from_payload(const json& payload,
         read_optional_number(thin, "thickness", params.thin.thickness);
     params.thin.placement =
         read_optional_string_value(thin, "placement", params.thin.placement);
+    params.thin.thickness2 =
+        read_optional_number(thin, "thickness2", params.thin.thickness2);
   }
   if (payload.contains("mode") && payload.at("mode").is_string()) {
     params.mode = payload.at("mode").get<std::string>();
@@ -271,9 +273,33 @@ parse_extrude_parameters_from_payload(const json& payload,
       read_optional_string_value(payload,
                                  "intersect_result",
                                  params.intersect_result);
+  params.touching =
+      read_optional_string_value(payload, "touching", params.touching);
+  params.taper_corner =
+      read_optional_string_value(payload, "corner", params.taper_corner);
+  if (payload.contains("target_all_bodies") &&
+      payload.at("target_all_bodies").is_boolean()) {
+    params.target_all_bodies = payload.at("target_all_bodies").get<bool>();
+  }
+  if (payload.contains("symmetric_offset") &&
+      payload.at("symmetric_offset").is_boolean()) {
+    params.symmetric_offset = payload.at("symmetric_offset").get<bool>();
+  }
   if (payload.contains("target_body_id") &&
       payload.at("target_body_id").is_string()) {
     params.target_body_id = payload.at("target_body_id").get<std::string>();
+  }
+  // Several targets: the boolean applies to each of them in turn, so one cut can
+  // go through an assembly's parts instead of one body. A single
+  // `target_body_id` still works and is what an older caller sends.
+  if (payload.contains("target_body_ids") &&
+      payload.at("target_body_ids").is_array()) {
+    params.target_body_ids.clear();
+    for (const auto& id : payload.at("target_body_ids")) {
+      if (id.is_string()) {
+        params.target_body_ids.push_back(id.get<std::string>());
+      }
+    }
   }
   return params;
 }

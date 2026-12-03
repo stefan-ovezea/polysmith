@@ -8,7 +8,7 @@ export type ExtrudeExtentType =
   | "through_all"
   | "to_object"
   | "to_next";
-export type ExtrudeThinPlacement = "center" | "inside" | "outside";
+export type ExtrudeThinPlacement = "center" | "inside" | "outside" | "two_sides";
 
 export interface ExtrudeSideParameters {
   extent_type: ExtrudeExtentType;
@@ -16,11 +16,19 @@ export interface ExtrudeSideParameters {
   start_offset: number;
   taper_angle_degrees: number;
   target_reference_id: string | null;
+  /** To Object: stop this far past the face (negative: short of it). */
+  to_offset?: number;
+  /** From Object: the face this side starts at instead of the sketch plane. */
+  from_reference_id?: string | null;
+  /** End on a non-planar To Object face's surface, carried past its edges. */
+  extend_to_face?: boolean;
 }
 
 export interface ExtrudeThinParameters {
   enabled: boolean;
   thickness: number;
+  /** two_sides: the wall's width on the other side of the path. */
+  thickness2?: number;
   placement: ExtrudeThinPlacement;
 }
 
@@ -31,6 +39,14 @@ export interface ExtrudeAdvancedParameters {
   thin: ExtrudeThinParameters;
   operation: ExtrudeOperation;
   intersect_result: "replace_target" | "new_body";
+  /** What a Join makes of pieces that share no face: refused, or one body. */
+  touching?: "separate" | "one_body";
+  /** Cut into every body in the model, for one cut through an assembly. */
+  target_all_bodies?: boolean;
+  /** Several bodies one boolean applies to. */
+  target_body_ids?: string[];
+  /** How a taper closes the corners it opens. */
+  corner?: "preserve_curvature" | "tangent" | "round";
 }
 
 export interface ExtrudeProfileCommand {

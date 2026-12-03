@@ -361,11 +361,19 @@
                       {"enabled", feature.extrude_parameters->thin.enabled},
                       {"thickness", feature.extrude_parameters->thin.thickness},
                       {"placement", feature.extrude_parameters->thin.placement},
+                      {"thickness2", feature.extrude_parameters->thin.thickness2},
                   }},
                  {"mode", feature.extrude_parameters->mode},
                  {"operation", feature.extrude_parameters->operation},
+                 {"symmetric_offset",
+                  feature.extrude_parameters->symmetric_offset.has_value()
+                      ? json(feature.extrude_parameters->symmetric_offset.value())
+                      : json(nullptr)},
                  {"intersect_result",
                   feature.extrude_parameters->intersect_result},
+                 {"corner", feature.extrude_parameters->taper_corner},
+                 {"target_all_bodies",
+                  feature.extrude_parameters->target_all_bodies},
                  {"target_body_id",
                   feature.extrude_parameters->target_body_id.has_value()
                       ? json(feature.extrude_parameters->target_body_id.value())

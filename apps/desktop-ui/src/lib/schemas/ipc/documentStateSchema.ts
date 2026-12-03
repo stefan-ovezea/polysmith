@@ -128,6 +128,13 @@ export const documentStateSchema = z.object({
               start_offset: z.number().default(0),
               taper_angle_degrees: z.number().default(0),
               target_reference_id: z.string().nullable().default(null),
+              // From Object: the face this side starts at, and whether a
+              // non-planar To Object face ends the solid on its surface. Both
+              // must survive the parse, or editing an extrude through the panel
+              // silently dropped them when the parameters went back to the core.
+              to_offset: z.number().default(0),
+              from_reference_id: z.string().nullable().default(null),
+              extend_to_face: z.boolean().default(false),
             })
             .default({
               extent_type: "distance",
@@ -135,6 +142,9 @@ export const documentStateSchema = z.object({
               start_offset: 0,
               taper_angle_degrees: 0,
               target_reference_id: null,
+              to_offset: 0,
+              from_reference_id: null,
+              extend_to_face: false,
             }),
           side2: z
             .object({
@@ -145,6 +155,9 @@ export const documentStateSchema = z.object({
               start_offset: z.number().default(0),
               taper_angle_degrees: z.number().default(0),
               target_reference_id: z.string().nullable().default(null),
+              to_offset: z.number().default(0),
+              from_reference_id: z.string().nullable().default(null),
+              extend_to_face: z.boolean().default(false),
             })
             .nullable()
             .default(null),
@@ -152,9 +165,17 @@ export const documentStateSchema = z.object({
             .object({
               enabled: z.boolean().default(false),
               thickness: z.number().default(1),
-              placement: z.enum(["center", "inside", "outside"]).default("center"),
+              thickness2: z.number().default(0),
+              placement: z
+                .enum(["center", "inside", "outside", "two_sides"])
+                .default("center"),
             })
-            .default({ enabled: false, thickness: 1, placement: "center" }),
+            .default({
+              enabled: false,
+              thickness: 1,
+              thickness2: 0,
+              placement: "center",
+            }),
           mode: z
             .enum(["new_body", "join", "cut", "intersect"])
             .default("new_body"),
@@ -165,6 +186,12 @@ export const documentStateSchema = z.object({
             .enum(["replace_target", "new_body"])
             .default("replace_target"),
           target_body_id: z.string().nullable().default(null),
+          target_body_ids: z.array(z.string()).default([]),
+          target_all_bodies: z.boolean().default(false),
+          corner: z
+            .enum(["preserve_curvature", "tangent", "round"])
+            .default("preserve_curvature"),
+          touching: z.enum(["separate", "one_body"]).default("separate"),
         })
         .nullable(),
       loft_parameters: z

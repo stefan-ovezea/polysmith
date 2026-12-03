@@ -313,6 +313,18 @@ inline polysmith::core::ExtrudeFeatureParameters::SideParameters read_extrude_si
                               side.taper_angle_degrees);
   side.target_reference_id =
       read_optional_string(side_payload, "target_reference_id");
+  // These three arrive with the panel's advanced block, which comes through this
+  // patch path rather than the full parameter parser - an edit that names a
+  // From Object face or an extended To Object needed them here or they were
+  // dropped without a word.
+  side.from_reference_id =
+      read_optional_string(side_payload, "from_reference_id");
+  side.to_offset =
+      read_optional_dimension(side_payload, "to_offset", side.to_offset);
+  if (side_payload.contains("extend_to_face") &&
+      side_payload.at("extend_to_face").is_boolean()) {
+    side.extend_to_face = side_payload.at("extend_to_face").get<bool>();
+  }
   return side;
 }
 
@@ -365,10 +377,33 @@ read_optional_extrude_parameters(
         read_optional_dimension(thin, "thickness", params.thin.thickness);
     params.thin.placement =
         read_optional_string(thin, "placement").value_or(params.thin.placement);
+    params.thin.thickness2 =
+        read_optional_dimension(thin, "thickness2", params.thin.thickness2);
   }
   params.intersect_result =
       read_optional_string(parameter_payload, "intersect_result")
           .value_or(params.intersect_result);
+  // A Join's policy for pieces that share no face, and the bodies a boolean
+  // applies to. Both arrived after the patch path was written, and the panel
+  // sends its advanced block through it.
+  params.touching =
+      read_optional_string(parameter_payload, "touching").value_or(params.touching);
+  params.taper_corner =
+      read_optional_string(parameter_payload, "corner").value_or(params.taper_corner);
+  if (parameter_payload.contains("target_all_bodies") &&
+      parameter_payload.at("target_all_bodies").is_boolean()) {
+    params.target_all_bodies =
+        parameter_payload.at("target_all_bodies").get<bool>();
+  }
+  if (parameter_payload.contains("target_body_ids") &&
+      parameter_payload.at("target_body_ids").is_array()) {
+    params.target_body_ids.clear();
+    for (const auto& id : parameter_payload.at("target_body_ids")) {
+      if (id.is_string()) {
+        params.target_body_ids.push_back(id.get<std::string>());
+      }
+    }
+  }
   return params;
 }
 

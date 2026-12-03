@@ -156,7 +156,12 @@ export function mergeViewportMeshes(viewport: ViewportState): ViewportState | nu
       snap_candidates: lastViewport.snap_candidates,
       toolpaths: lastViewport.toolpaths,
       drawing_sheets: lastViewport.drawing_sheets,
-      cut_previews: lastViewport.cut_previews,
+      // cut_previews is NOT scene geometry: the core emits it on every reply,
+      // scene-unchanged or not, because it tracks what is SELECTED rather than
+      // what the body looks like. Reusing the previous reply's here threw away
+      // the red cutter the moment selecting a cut extrude left the scene
+      // unchanged - which is every time, since a selection is not geometry:
+      // the body updated through the mesh cache and the overlay never appeared.
     };
   }
 

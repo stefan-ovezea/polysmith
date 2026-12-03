@@ -1,10 +1,13 @@
 DocumentState DocumentManager::extrude_face(
     const std::string& face_id,
     double depth,
-    const std::string& mode,
+    const std::string& requested_mode,
     const std::optional<std::string>& target_body_id,
     const std::optional<ExtrudeFeatureParameters>& parameters) {
   require_document();
+  // "auto" asks the core to decide the operation from the geometry (see
+  // apply_automatic_extrude_mode); it is the automatic, empty-mode path.
+  const std::string mode = normalize_extrude_mode_name(requested_mode);
 
   const auto profile = compute_planar_face_profile(*document_, face_id);
   if (!profile.has_value()) {

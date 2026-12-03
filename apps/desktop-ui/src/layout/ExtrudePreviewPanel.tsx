@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox, Dropdown, ScrollArea } from "@/lib";
-import { extrudeOperationAvailability, initialSideDistance } from "@/app/extrudeCreationState";
+import {
+  booleanTargetIds,
+  extrudeOperationAvailability,
+  initialSideDistance,
+} from "@/app/extrudeCreationState";
 import type {
   ExtrudeAdvancedParameters,
   ExtrudeExtentMode,
@@ -79,10 +83,14 @@ function advancedFromInitial(
     thin: params?.thin ?? {
       enabled: false,
       thickness: 1,
+      thickness2: 0,
       placement: "center",
     },
     operation: params?.operation ?? params?.mode ?? "new_body",
+    target_all_bodies: params?.target_all_bodies ?? false,
+    corner: params?.corner ?? "preserve_curvature",
     intersect_result: params?.intersect_result ?? "replace_target",
+    touching: params?.touching ?? "separate",
   };
 }
 
@@ -110,6 +118,13 @@ export function ExtrudePreviewPanel({
   const [mode, setMode] = useState<ExtrudeMode>(initialMode);
   const [targetBodyId, setTargetBodyId] = useState<string | null>(
     initialTargetBodyId,
+  );
+  // Bodies ticked under "Also cut into": the dropdown names the first, this names
+  // the rest, so one boolean can act on several bodies.
+  const [extraTargetIds, setExtraTargetIds] = useState<string[]>(() =>
+    (initialParameters?.target_body_ids ?? []).filter(
+      (id) => id !== initialTargetBodyId,
+    ),
   );
   const [advanced, setAdvanced] = useState<ExtrudeAdvancedParameters>(() =>
     advancedFromInitial(initialDepth, initialParameters),
@@ -186,10 +201,14 @@ export function ExtrudePreviewPanel({
         depth: parsedDepth,
         mode: next.operation,
         target_body_id: targetBodyId,
+        target_body_ids: booleanTargetIds(targetBodyId, extraTargetIds) ?? [],
         ...next,
       });
     } else {
-      void onPreviewParameters(next);
+      void onPreviewParameters({
+        ...next,
+        target_body_ids: booleanTargetIds(targetBodyId, extraTargetIds) ?? [],
+      });
     }
   }
 
@@ -343,6 +362,58 @@ export function ExtrudePreviewPanel({
             )}
           </label>
         ) : null}
+        {side.extent_type === "to_object" ? (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.toOffset")}
+              <input
+                className="cad-input mt-2"
+                type="number"
+                step="0.01"
+                value={side.to_offset ?? 0}
+                disabled={disabled}
+                onChange={(event) => {
+                  updateSide(sideKey, {
+                    to_offset: readNumberInputValue(event.currentTarget),
+                  });
+                }}
+              />
+            </label>
+            <label className="mt-6 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+              <Checkbox
+                checked={side.extend_to_face ?? false}
+                disabled={disabled}
+                ariaLabel={t("panels.extrude.extendToFace")}
+                onCheckedChange={(checked) => {
+                  updateSide(sideKey, { extend_to_face: checked });
+                }}
+              />
+              <span>{t("panels.extrude.extendToFace")}</span>
+            </label>
+          </div>
+        ) : null}
+        {/* From Object: start the side on the face pick that is selected now,
+            instead of a start offset measured by hand. */}
+        <label className="mt-3 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+          <Checkbox
+            checked={Boolean(side.from_reference_id)}
+            disabled={disabled || (!side.from_reference_id && !selectedFaceTargetId)}
+            ariaLabel={t("panels.extrude.fromObject")}
+            onCheckedChange={(checked) => {
+              updateSide(sideKey, {
+                from_reference_id: checked ? (selectedFaceTargetId ?? null) : null,
+              });
+            }}
+          />
+          <span>
+            {t("panels.extrude.fromObject")}
+            {side.from_reference_id && !selectedFaceTargetId
+              ? ` - ${t("panels.extrude.fromObjectKept")}`
+              : selectedFaceTargetId
+                ? ""
+                : ` - ${t("panels.extrude.fromObjectPickFace")}`}
+          </span>
+        </label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
             {t("panels.extrude.startOffset")}
@@ -474,6 +545,121 @@ export function ExtrudePreviewPanel({
             ) : null}
           </label>
 
+          {advanced.side1.taper_angle_degrees !== 0 ||
+        (advanced.side2?.taper_angle_degrees ?? 0) !== 0 ? (
+          <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+            {t("panels.extrude.corner")}
+            <Dropdown
+              className="mt-2 w-full"
+              value={advanced.corner ?? "preserve_curvature"}
+              label={t("panels.extrude.corner")}
+              options={[
+                {
+                  value: "preserve_curvature",
+                  label: t("panels.extrude.cornerPreserve"),
+                },
+                { value: "tangent", label: t("panels.extrude.cornerTangent") },
+                { value: "round", label: t("panels.extrude.cornerRound") },
+              ]}
+              disabled={disabled}
+              onChange={(value) => {
+                updateAdvanced({
+                  ...advanced,
+                  corner: value as "preserve_curvature" | "tangent" | "round",
+                });
+              }}
+            />
+            <span className="mt-2 block text-[10px] tracking-wide text-on-surface-dim normal-case">
+              {t("panels.extrude.cornerHint")}
+            </span>
+          </label>
+        ) : null}
+
+        {advanced.operation === "cut" && availableTargetBodies.length > 1 ? (
+          <label className="mt-3 flex items-start gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case">
+            <Checkbox
+              checked={advanced.target_all_bodies ?? false}
+              disabled={disabled}
+              ariaLabel={t("panels.extrude.allBodies")}
+              onCheckedChange={(checked) => {
+                updateAdvanced({ ...advanced, target_all_bodies: checked });
+              }}
+            />
+            <span>
+              {t("panels.extrude.allBodies")} -{" "}
+              {t("panels.extrude.allBodiesHint")}
+            </span>
+          </label>
+        ) : null}
+
+        {(advanced.operation === "cut" || advanced.operation === "intersect") &&
+        availableTargetBodies.length > 1 &&
+        !(advanced.target_all_bodies ?? false) ? (
+          <div className="mt-3">
+            <p className="text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.alsoCut")}
+            </p>
+            <div className="mt-2 max-h-28 space-y-1 overflow-y-auto pr-1">
+              {availableTargetBodies
+                .filter((body) => body.id !== targetBodyId)
+                .map((body) => (
+                  <label
+                    key={body.id}
+                    className="flex items-center gap-2 text-[10px] tracking-wide text-on-surface-dim normal-case"
+                  >
+                    <Checkbox
+                      checked={extraTargetIds.includes(body.id)}
+                      disabled={disabled}
+                      ariaLabel={body.label}
+                      onCheckedChange={(checked) => {
+                        const next = checked
+                          ? [...extraTargetIds, body.id]
+                          : extraTargetIds.filter((id) => id !== body.id);
+                        setExtraTargetIds(next);
+                        updateAdvanced({
+                          ...advanced,
+                          target_body_ids:
+                            booleanTargetIds(targetBodyId, next) ?? [],
+                        });
+                      }}
+                    />
+                    <span className="truncate">{body.label}</span>
+                  </label>
+                ))}
+            </div>
+          </div>
+        ) : null}
+        {advanced.operation === "join" ? (
+            <label className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
+              {t("panels.extrude.touching")}
+              <Dropdown
+                className="mt-2 w-full"
+                value={advanced.touching ?? "separate"}
+                label={t("panels.extrude.touching")}
+                options={[
+                  {
+                    value: "separate",
+                    label: t("panels.extrude.touchingSeparate"),
+                  },
+                  {
+                    value: "one_body",
+                    label: t("panels.extrude.touchingOneBody"),
+                  },
+                ]}
+                disabled={disabled}
+                onChange={(value) => {
+                  updateAdvanced({
+                    ...advanced,
+                    touching: value as "separate" | "one_body",
+                  });
+                }}
+              />
+              <span className="mt-2 block text-[10px] tracking-wide text-on-surface-dim normal-case">
+                {t("panels.extrude.touchingHint")}
+              </span>
+            </label>
+          ) : null}
+
           {advanced.operation === "intersect" ? (
             <fieldset className="block text-xs uppercase tracking-[0.18em] text-on-surface-muted">
               <legend className="mb-2">{t("panels.extrude.result")}</legend>
@@ -581,30 +767,52 @@ export function ExtrudePreviewPanel({
                     }}
                   />
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["center", "inside", "outside"] as ExtrudeThinPlacement[]).map(
-                    (placement) => (
-                      <button
-                        key={placement}
-                        type="button"
-                        className={
-                          advanced.thin.placement === placement
-                            ? "cad-action-primary"
-                            : "cad-action-ghost"
-                        }
-                        disabled={disabled}
-                        onClick={() => {
-                          updateAdvanced({
-                            ...advanced,
-                            thin: { ...advanced.thin, placement },
-                          });
-                        }}
-                      >
-                        {t(`panels.extrude.${placement}`)}
-                      </button>
-                    ),
-                  )}
-                </div>
+                <Dropdown
+                  className="w-full"
+                  value={advanced.thin.placement}
+                  label={t("panels.extrude.thin")}
+                  options={[
+                    { value: "center", label: t("panels.extrude.center") },
+                    { value: "inside", label: t("panels.extrude.inside") },
+                    { value: "outside", label: t("panels.extrude.outside") },
+                    {
+                      value: "two_sides",
+                      label: t("panels.extrude.twoSides"),
+                    },
+                  ]}
+                  disabled={disabled}
+                  onChange={(value) => {
+                    updateAdvanced({
+                      ...advanced,
+                      thin: {
+                        ...advanced.thin,
+                        placement: value as ExtrudeThinPlacement,
+                      },
+                    });
+                  }}
+                />
+                {advanced.thin.placement === "two_sides" ? (
+                  <label className="block">
+                    {t("panels.extrude.thickness2")}
+                    <input
+                      className="cad-input mt-2"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={advanced.thin.thickness2 ?? 0}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        updateAdvanced({
+                          ...advanced,
+                          thin: {
+                            ...advanced.thin,
+                            thickness2: readNumberInputValue(event.currentTarget),
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                ) : null}
               </div>
             ) : null}
           </fieldset>
